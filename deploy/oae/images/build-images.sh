@@ -117,7 +117,7 @@ if want_base; then
       "OPENCLAW_BUILD_TIMESTAMP=${OPENCLAW_BUILD_TIMESTAMP:?set OPENCLAW_BUILD_TIMESTAMP with OPENCLAW_COMMIT}")
   else
     [ "$have_node" = 1 ] || { echo "runtime build needs Node or OPENCLAW_COMMIT/SOURCE_SHA256/BUILD_TIMESTAMP env" >&2; exit 1; }
-    while IFS= read -r line; do openclaw_args+=("$line"); done < <(node scripts/lib/openclaw-source.mjs build-args)
+    while IFS= read -r line; do openclaw_args+=("$line"); done < <(node scripts/lib/openclaw-source.ts build-args)
   fi
 fi
 
