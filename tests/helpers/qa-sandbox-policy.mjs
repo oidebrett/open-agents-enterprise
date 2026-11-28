@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { protectedText, redactedQaTail } from "./qa-secrets.mjs";
+import { protectedText, redactedQaTail } from "./qa-secrets.ts";
 
 /** Run the real OpenShell workflow against explicitly prepared, disposable infrastructure. */
 export async function verifyQaSandboxPolicy(artifacts, scenario = "network-policy") {
@@ -37,6 +37,24 @@ export async function verifyQaSandboxPolicy(artifacts, scenario = "network-polic
   };
   // This is a separate test process, not a recursive run inside the matrix worker.
   delete env.NODE_TEST_CONTEXT;
+  let file = "tests/integration/sandbox-driver-openshell-k3d-real.test.mjs";
+  let expected = /ok 1 - OpenShell Agent network policy lifecycle/;
+  let outcome = "real Agent defaults, preview, save, apply, revoke and isolation";
+  if (scenario === "namespace-lifecycle") {
+    file = "tests/integration/namespace-driver-openshell-k3d-real.test.ts";
+    expected = /ok 1 - bootstrap reconciles OpenShell gateways and Workspaces before any Agent/;
+    outcome =
+      "real Namespace gateways and Workspaces before Agents, followed by Agent deployment and model turns";
+  } else if (scratch) {
+    file = "tests/integration/sandbox-driver-openshell-scratch-k3d-real.test.ts";
+    expected =
+      /ok 1 - OpenShell mounts the admitted operator scratch PVC through the Agent workflow/;
+    outcome =
+      "real admitted scratch and durable workspace writes, with missing and replaced PVC refusal";
+  } else if (scenario === "plugin-install") {
+    expected = /ok 1 - OpenShell installs selected Codex plugins before WebSocket startup/;
+    outcome = "real Agent plugin installation, native restart discovery, and selection removal";
+  }
   const args = [
     `--env-file=${resolve(envFile)}`,
     "--test",
@@ -44,13 +62,7 @@ export async function verifyQaSandboxPolicy(artifacts, scenario = "network-polic
     ...(scenario === "plugin-install"
       ? ["--test-name-pattern=^OpenShell installs selected Codex plugins"]
       : []),
-    ...(scratch
-      ? ["tests/integration/sandbox-driver-openshell-scratch-k3d-real.test.ts"]
-      : [
-          scenario === "namespace-lifecycle"
-            ? "tests/integration/namespace-driver-openshell-k3d-real.test.ts"
-            : "tests/integration/sandbox-driver-openshell-k3d-real.test.mjs",
-        ]),
+    file,
   ];
   let output;
   let failed = false;
@@ -84,45 +96,8 @@ export async function verifyQaSandboxPolicy(artifacts, scenario = "network-polic
   const evidence = resolve(artifacts, `${scenario}-runtime.log`);
   await writeFile(evidence, text, { mode: 0o600 });
   assert.equal(failed, false, `OpenShell workflow failed; see ${evidence}`);
-  if (scratch) {
-    assert.match(
-      text,
-      /ok 1 - OpenShell mounts the admitted operator scratch PVC through the Agent workflow/,
-    );
-  } else if (scenario === "namespace-lifecycle") {
-    assert.match(
-      text,
-      /ok 1 - bootstrap reconciles OpenShell gateways and Workspaces before any Agent/,
-    );
-  } else {
-    assert.match(
-      text,
-      scenario === "plugin-install"
-        ? /ok 1 - OpenShell installs selected Codex plugins before WebSocket startup/
-        : /ok 1 - OpenShell Agent network policy lifecycle/,
-    );
-  }
+  assert.match(text, expected);
   assert.match(text, /# pass 1\b/);
   assert.match(text, /# skipped 0\b/);
-  if (scenario === "namespace-lifecycle") {
-    return {
-      evidence,
-      outcome:
-        "real Namespace gateways and Workspaces before Agents, followed by Agent deployment and model turns",
-    };
-  }
-  if (scratch) {
-    return {
-      evidence,
-      outcome:
-        "real admitted scratch and durable workspace writes, with missing and replaced PVC refusal",
-    };
-  }
-  return {
-    evidence,
-    outcome:
-      scenario === "plugin-install"
-        ? "real Agent plugin installation, native restart discovery, and selection removal"
-        : "real Agent defaults, preview, save, apply, revoke and isolation",
-  };
+  return { evidence, outcome };
 }

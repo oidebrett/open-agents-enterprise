@@ -66,7 +66,7 @@ Upstream publishes controller and runtime images only for some commits
 (`ghcr.io/openclaw/openclaw-enterprise-{controller,runtime}:sha-<commit>`); those
 are its de facto releases. Until OAE builds its own images (strike 4) the chart,
 profile renderer and `occ` CLI must come from the same commit as the images, so
-`oae` can only sit on such a commit. Base today: `54bfa7f` (images 2026-10-30).
+`oae` can only sit on such a commit. Base today: `7bc60e13` (images 2026-11-25).
 
 List the published commits (anonymous registry API):
 

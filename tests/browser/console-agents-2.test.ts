@@ -31,15 +31,13 @@ import type {
   PresetSummaryWire,
 } from "../../packages/contracts/src/api/resources.ts";
 
-import { CodexPluginDriver } from "../../apps/controller/src/drivers/plugin/index.ts";
-import { DEPLOYMENT_POLL_MS } from "../../apps/controller/src/console/agents/deployment-evidence.mts";
-import { WORKSPACE_DEFAULTS_ID } from "../../packages/contracts/src/workspace-defaults.mjs";
+import { WORKSPACE_DEFAULTS_ID } from "../../packages/contracts/src/index.ts";
 import { InMemoryAuditSink } from "../../packages/audit/src/index.ts";
 import { InMemoryPlatformState } from "../../packages/occ/src/index.ts";
-import { apiErrorResponse } from "../helpers/api-error.mjs";
+import { apiErrorResponse } from "../helpers/api-error-response.ts";
 import { createConsoleAppFixture as createBaseConsoleAppFixture } from "../helpers/console-app.mjs";
-import { createHarnessConfiguration } from "../helpers/harness-configuration.mjs";
 import { createReadyConsoleNamespace } from "../helpers/console-ready-namespace.ts";
+import { within } from "../helpers/wait-for.ts";
 import { createTestSecretDriver } from "../helpers/secret-driver.mjs";
 import {
   persistedDeploymentError,
@@ -80,7 +78,8 @@ import {
   POD_QUOTA_FULL,
   PROVISIONING_NOT_COMPLETED,
 } from "../helpers/refusal-text.mjs";
-import { liftRestriction, restrict } from "../helpers/iam-grants.mjs";
+import { liftRestriction, restrict } from "../helpers/iam-grants.ts";
+import { importConsoleModule } from "../helpers/console-browser-module.ts";
 
 const defaultCodexPreset = JSON.parse(
   await readFile(new URL("../../deploy/presets/default-codex.json", import.meta.url), "utf8"),
@@ -1116,6 +1115,7 @@ test("Dedicated Agent creation keeps the first revision observed after admission
 // waits, Stop and recovery show, instead of holding the form until the deployment ends (plan 35:
 // "progress switches to the exact ordinary deployment view"). It stops polling the job.
 test("Dedicated Agent creation opens the Agent's deployment at handoff", async (t) => {
+  const { DEPLOYMENT_POLL_MS } = await importConsoleModule("agents/deployment-evidence.mjs");
   const fixture = await createConsoleAppFixture(t);
   await fixture.bootstrap();
   const namespace = await fixture.createNamespace("Open at handoff", { ready: true });
@@ -1314,7 +1314,7 @@ for (const mode of ["unavailable", "refused"] as const) {
 }
 
 // A revision read Restriction can refuse the first deployment to a caller its provisioning job
-// still answers (tests/integration/postgres-agent-provisioning.test.mjs). That caller would find
+// still answers (tests/integration/postgres-agent-provisioning.test.ts). That caller would find
 // nothing on the Deployment tab, so the form keeps following the job, asks once whether the
 // deployment is readable, and opens the Agent when the job succeeds, as before handoff opened it.
 test("Dedicated Agent creation keeps following the job when the first deployment is unreadable", async (t) => {
@@ -1431,7 +1431,7 @@ for (const leave of [false, true]) {
       page.clock.runFor(1_000),
     ]);
     assert.equal(response.status(), 200);
-    await deploymentReads.started.promise;
+    await within(deploymentReads.started.promise, "the stalled deployment read to start");
     const cancelled = page.waitForEvent("requestfailed", {
       predicate: (request) => request === response.request(),
       timeout: 5_000,
@@ -1748,14 +1748,17 @@ test("Agent creation offers mainline Anthropic models before credentials and sav
   });
   await fixture.bootstrap();
   const namespace = await fixture.createNamespace("Anthropic authoring", { ready: true });
+  const discardedPat = await fixture.createSecret(
+    namespace.id,
+    "Discarded Codex PAT",
+    "at-discarded-codex-pat",
+  );
   const { page } = await newPage(t, fixture);
   const requests = apiRequests(page, fixture.origin);
   await login(page, fixture, `/console/agents/new?namespace=${namespace.id}`);
   await page.getByRole("button", { name: "Start with default Preset" }).click();
   await page.getByLabel("Authentication method", { exact: true }).selectOption("codex_pat");
-  const serviceAccountSecret = page.getByLabel("Service account token Secret", { exact: true });
-  await serviceAccountSecret.waitFor();
-  assert.equal(await serviceAccountSecret.inputValue(), "");
+  await selectSecret(page, "Service account token Secret", discardedPat);
   await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
   assert.equal(await page.getByLabel("Harness", { exact: true }).inputValue(), "openclaw");
   assert.deepEqual(
@@ -1835,7 +1838,7 @@ test("Agent creation offers mainline Anthropic models before credentials and sav
     secretPostRequests(requests, namespace.id).map((request) => request.body),
     [{ name: "Anthropic Agent model credential", value: "test-anthropic-api-key" }],
   );
-  assert.equal(secretDriver.calls.filter((call) => call.operation === "create").length, 1);
+  assert.equal(secretDriver.calls.filter((call) => call.operation === "create").length, 2);
   assert.equal(JSON.stringify(audit.events).includes("test-anthropic-api-key"), false);
   assert.equal(
     pathRequests(requests, "POST", `/namespaces/${namespace.id}/agents/models`).length,
@@ -2021,7 +2024,7 @@ for (const width of [1440, 390]) {
       assert.equal(feedback.focused, true);
       assert.ok(
         feedback.messages.includes(
-          'Set plugins.allow to an array of strings, such as ["codex"], or remove the field.',
+          "Set plugins.allow to an array of strings, or remove the field.",
         ),
       );
       assert.deepEqual(errors, []);
@@ -2069,22 +2072,22 @@ for (const width of [1440, 390]) {
       await editAllow(["keep-plugin"]);
       await chooseList.click();
       await choice.selectOption("gpt-6-sol");
-      assert.deepEqual(record((await readValues()).plugins).allow, ["keep-plugin", "codex"]);
+      assert.deepEqual(record((await readValues()).plugins).allow, ["keep-plugin"]);
       assert.equal(await configuration.getAttribute("aria-invalid"), null);
     }
 
-    // Absence, an empty array, and whole string entries all permit the same merge and retry.
+    // Valid authored lists, including absence and an empty list, survive model changes exactly.
     for (const allow of [undefined, [], ["keep-plugin", "codex"]]) {
       await editAllow(allow);
       await chooseList.click();
       await choice.selectOption("gpt-6-luna");
       const values = await readValues();
       assert.equal(primary(values), "codex/gpt-6-luna");
-      assert.deepEqual(record(values.plugins).allow, allow?.length ? allow : ["codex"]);
+      assert.deepEqual(record(values.plugins).allow, allow);
       assert.equal(await configuration.getAttribute("aria-invalid"), null);
     }
 
-    // Switching to Anthropic does not merge this field and must not acquire this validation.
+    // Switching to Anthropic preserves this field and must not acquire Codex validation.
     await editAllow(7);
     const provider = page.getByLabel("Provider", { exact: true });
     const harness = page.getByLabel("Harness", { exact: true });
@@ -2147,9 +2150,9 @@ for (const width of [1440, 390]) {
     await choice.selectOption("gpt-6-sol");
     assert.equal(primary(await readValues()), "codex/gpt-6-sol");
 
-    // Authentication owns its picker even when the model reset cannot merge the draft.
+    // Authentication owns its picker even when the model reset refuses the malformed draft.
     const keySecret = page.getByLabel("API key Secret", { exact: true });
-    const tokenSecret = page.getByLabel("Service account token Secret", { exact: true });
+    const patSecret = page.getByLabel("Service account token Secret", { exact: true });
     const authDraft = await editAllow("codex");
     const authModel = await manual.inputValue();
     const authMode = await mode.inputValue();
@@ -2157,14 +2160,14 @@ for (const width of [1440, 390]) {
     await assertBlocked(authDraft);
     assert.equal(await authMethod.inputValue(), "codex_pat");
     assert.equal(await keySecret.isVisible(), false);
-    assert.equal(await tokenSecret.isVisible(), true);
+    assert.equal(await patSecret.isVisible(), true);
     assert.equal(await manual.inputValue(), authModel);
     assert.equal(await manual.isVisible(), true);
     assert.equal(await mode.inputValue(), authMode);
     await editAllow([]);
     await authMethod.selectOption("api_key");
     assert.equal(await keySecret.isVisible(), true);
-    assert.equal(await tokenSecret.isVisible(), false);
+    assert.equal(await patSecret.isVisible(), false);
     assert.equal(await choice.inputValue(), "");
     assert.equal(await configuration.getAttribute("aria-invalid"), null);
     await choice.selectOption("gpt-6-sol");
@@ -2186,7 +2189,7 @@ for (const width of [1440, 390]) {
     assert.equal(await manual.inputValue(), harnessModel);
     assert.equal(await manual.isVisible(), true);
     assert.equal(await keySecret.isVisible(), true);
-    assert.equal(await tokenSecret.isVisible(), false);
+    assert.equal(await patSecret.isVisible(), false);
     await editAllow([]);
     await harness.selectOption("codex");
     assert.equal(await harness.inputValue(), "codex");
@@ -2194,7 +2197,7 @@ for (const width of [1440, 390]) {
     assert.equal(await authMethod.inputValue(), openClawAuth);
     assert.equal(await manual.inputValue(), harnessModel);
     assert.equal(primary(await readValues()), "codex/gpt-6-sol");
-    assert.deepEqual(record((await readValues()).plugins).allow, ["codex"]);
+    assert.deepEqual(record((await readValues()).plugins).allow, []);
     assert.equal(await configuration.getAttribute("aria-invalid"), null);
     assert.deepEqual(errors, []);
     assert.deepEqual(nonAuthWriteRequests(requests), []);
@@ -2845,24 +2848,7 @@ test("Agent creation shows the API's duplicate-name conflict, a not-ready Namesp
 test("Agent creation reuses its saved Secret and Configuration after an Agent creation conflict", async (t) => {
   const fixture = await createConsoleAppFixture(t);
   await fixture.bootstrap();
-  const pluginDriver = new CodexPluginDriver();
-  // Keep optional catalog prefetch local while exercising the real Agent creation conflict.
-  t.mock.method(
-    pluginDriver,
-    "discoverCatalog",
-    async (): ReturnType<typeof pluginDriver.discoverCatalog> => ({
-      plugins: [],
-      nextCursor: null,
-    }),
-  );
-  fixture.controller.registerDriver(pluginDriver);
-  fixture.controller.selectDriver("plugin", pluginDriver.id);
   const namespace = await fixture.createNamespace("Partial save retry", { ready: true });
-  const discardedPatSecret = await fixture.createSecret(
-    namespace.id,
-    "Discarded service account token",
-    "at-discarded-pat",
-  );
   const values = nativeValues("partial-save", { harnessId: "codex", providerModel: "gpt-5.1" });
   const { page } = await newPage(t, fixture);
   // Exercise the supported draft path; dedicated provisioning has separate workflow coverage.
@@ -2872,70 +2858,12 @@ test("Agent creation reuses its saved Secret and Configuration after an Agent cr
   await login(page, fixture, `/console/agents/new?namespace=${namespace.id}`);
   await page.getByRole("heading", { name: "Create Agent" }).waitFor();
   await page.getByRole("button", { name: "Start with default Preset" }).click();
-  await page.getByLabel("Authentication method", { exact: true }).selectOption("codex_pat");
-  await selectSecret(page, "Service account token Secret", discardedPatSecret);
-  await page.getByRole("button", { name: "Enter model ID manually", exact: true }).click();
-  await page.getByLabel("Model ID", { exact: true }).fill("discarded-pat-model");
-  await page.getByLabel("Model ID", { exact: true }).press("Tab");
-  // OpenClaw requires a new API key, never the previous service account token.
-  await page.getByLabel("Harness", { exact: true }).selectOption("openclaw");
-  assert.equal(await page.getByLabel("Execution mode").inputValue(), "embedded");
-  assert.equal(
-    await page.getByLabel("Authentication method", { exact: true }).inputValue(),
-    "api_key",
-  );
-  assert.equal(await page.getByLabel("API key Secret", { exact: true }).inputValue(), "");
-  assert.equal(await page.getByLabel("Model ID", { exact: true }).isVisible(), false);
-  assert.equal(
-    JSON.parse(await page.getByLabel("Configuration JSON").inputValue()).agents.defaults.model,
-    undefined,
-  );
-  assert.equal(
-    await page
-      .getByLabel("Authentication method", { exact: true })
-      .locator('[value="codex_pat"]')
-      .isDisabled(),
-    true,
-  );
-  // Plugin catalog discovery is a read sent as POST. The codex_pat Secret above arms its
-  // prefetch with a 300 ms debounce, so it may or may not have been sent before the switch.
-  const pluginCatalogPath = `/namespaces/${namespace.id}/agents/plugins`;
-  assert.deepEqual(
-    nonAuthWriteRequests(requests).filter((request) => request.path !== pluginCatalogPath),
-    [],
-  );
-  assert.deepEqual(pathRequests(requests, "POST", `/namespaces/${namespace.id}/agents/models`), []);
-  await page.getByLabel("Harness", { exact: true }).selectOption("codex");
-  await page.getByLabel("Authentication method", { exact: true }).selectOption("codex_pat");
-  await selectSecret(page, "Service account token Secret", discardedPatSecret);
-  await openAdvancedSettings(page);
-  await page
-    .getByLabel("Configuration JSON")
-    .fill(JSON.stringify(createHarnessConfiguration("openclaw", "gpt-5.1")));
-  // Manual Configuration changes obey the same credential boundary while keeping their model.
-  assert.equal(await page.getByLabel("Harness", { exact: true }).inputValue(), "openclaw");
-  assert.equal(await page.getByLabel("Execution mode").inputValue(), "dedicated");
-  assert.equal(
-    await page.getByLabel("Authentication method", { exact: true }).inputValue(),
-    "api_key",
-  );
-  assert.equal(await page.getByLabel("API key Secret", { exact: true }).inputValue(), "");
-  assert.equal(await page.getByLabel("Model ID", { exact: true }).inputValue(), "gpt-5.1");
-  assert.equal(
-    JSON.parse(await page.getByLabel("Configuration JSON").inputValue()).agents.defaults.model,
-    "openai/gpt-5.1",
-  );
-  await page.getByText("Advanced settings", { exact: true }).click();
-  await page.getByLabel("Harness", { exact: true }).selectOption("codex");
-  await page.getByLabel("Authentication method", { exact: true }).selectOption("codex_pat");
-  assert.equal(await page.getByLabel("Execution mode").inputValue(), "dedicated");
-  assert.equal(await page.getByLabel("Execution mode").isDisabled(), true);
   requests.length = 0;
   await page.getByLabel("Agent name").fill("Retry Agent");
-  const selectedSecret = await createModelCredentialSecret(page, "at-browser-pat");
+  const selectedSecret = await createModelCredentialSecret(page, "retry-model-api-key");
   assert.ok(selectedSecret, "Expected the created model credential Secret");
   assert.equal(
-    await page.getByLabel("Service account token Secret", { exact: true }).inputValue(),
+    await page.getByLabel("API key Secret", { exact: true }).inputValue(),
     secretOptionLabel(selectedSecret),
   );
   await page.getByRole("button", { name: "Enter model ID manually", exact: true }).click();
@@ -2984,13 +2912,10 @@ test("Agent creation reuses its saved Secret and Configuration after an Agent cr
   );
   assert.equal(await page.getByLabel("Configuration JSON").isDisabled(), true);
   assert.equal(
-    await page.getByLabel("Service account token Secret", { exact: true }).inputValue(),
+    await page.getByLabel("API key Secret", { exact: true }).inputValue(),
     secretOptionLabel(selectedSecret),
   );
-  assert.equal(
-    await page.getByLabel("Service account token Secret", { exact: true }).isDisabled(),
-    true,
-  );
+  assert.equal(await page.getByLabel("API key Secret", { exact: true }).isDisabled(), true);
   assert.equal(await page.getByLabel("Execution mode").isDisabled(), true);
   assert.equal(await page.getByLabel("Harness", { exact: true }).inputValue(), "codex");
   assert.equal(await page.getByLabel("Harness", { exact: true }).isDisabled(), true);
@@ -3007,29 +2932,18 @@ test("Agent creation reuses its saved Secret and Configuration after an Agent cr
     "# Keep this draft\n",
   );
   assert.equal(await page.getByLabel("SOUL.md", { exact: true }).isEnabled(), true);
-  assert.equal(await page.getByLabel("Plugin selections JSON").isEnabled(), true);
   await page.getByLabel("SOUL.md", { exact: true }).fill("# Corrected draft\n");
-  await openAdvancedSettings(page);
-  await page.locator("summary").filter({ hasText: "Plugin selections JSON" }).click();
-  await page.getByLabel("Plugin selections JSON").fill(
-    JSON.stringify({
-      "codex-plugin:linear@openai-curated-remote": {
-        enabled: true,
-        toolDefaults: { approval: "none" },
-      },
-    }),
-  );
   await page.getByLabel("Agent name").fill("Retry Agent Corrected");
   const retryResponse = await submitCreateAgent(page, fixture, namespace.id);
   const retried = await retryResponse.json();
   assert.equal(retried.data.name, "Retry Agent Corrected");
-  assert.equal(retried.data.harnessAuth.method, "codex_pat");
+  assert.equal(retried.data.harnessAuth.method, "api_key");
   assert.equal(retried.data.configurationId, savedConfiguration.data.id);
   assert.equal(retried.data.activeRevisionId, undefined);
   assert.equal(configurationPostRequests(requests, namespace.id).length, 1);
   assert.deepEqual(
     secretPostRequests(requests, namespace.id).map(({ body }) => body),
-    [{ name: "Retry Agent model credential", value: "at-browser-pat" }],
+    [{ name: "Retry Agent model credential", value: "retry-model-api-key" }],
   );
   const attempts = agentPostRequests(requests, namespace.id).map(
     ({ body }) => body as CreateAgentBody,
@@ -3038,22 +2952,16 @@ test("Agent creation reuses its saved Secret and Configuration after an Agent cr
   const [first, corrected] = attempts;
   assert.ok(first && corrected, "expected both Agent submissions");
   assert.deepEqual(first.harnessAuth, {
-    method: "codex_pat",
+    method: "api_key",
     source: selectedSecret.ref,
   });
   assert.deepEqual(corrected.harnessAuth, {
-    method: "codex_pat",
+    method: "api_key",
     source: selectedSecret.ref,
   });
-  assert.deepEqual(retried.data.harnessAuth, { method: "codex_pat", source: selectedSecret.ref });
+  assert.deepEqual(retried.data.harnessAuth, { method: "api_key", source: selectedSecret.ref });
   assert.equal(first.initialWorkspaceFiles?.["SOUL.md"], "# Keep this draft\n");
   assert.equal(corrected.initialWorkspaceFiles?.["SOUL.md"], "# Corrected draft\n");
-  assert.deepEqual(retried.data.plugins, {
-    "codex-plugin:linear@openai-curated-remote": {
-      enabled: true,
-      toolDefaults: { approval: "none" },
-    },
-  });
   for (const body of attempts) {
     assert.equal(body.workspaceDefaultsId, WORKSPACE_DEFAULTS_ID);
   }

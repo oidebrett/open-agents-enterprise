@@ -1,7 +1,8 @@
 # Enterprise container publication
 
-The [OCC CLI release](cli-publication.md) publishes matching versioned command
-line binaries through a separate protected workflow.
+For images, a Helm chart, and matching OCC CLI binaries in one run, use
+[Release OCE](README.md). Use the standalone workflow below for image
+preparation or independent image publication.
 
 [`container-publish.yml`](../../.github/workflows/container-publish.yml) prepares the existing
 controller (`Dockerfile`, target `runtime`) and combined gateway/Agent runtime
@@ -158,7 +159,7 @@ SOURCE_SHA="$expected_sha" GITHUB_WORKFLOW_SHA="$workflow_sha" \
 GITHUB_RUN_ID="$run_id" GITHUB_RUN_ATTEMPT="$attempt" \
 CI_RUN_ID='' CI_ATTEMPT='' NODE_BASE_IMAGE="$pinned_node_base" \
 IMAGE=runtime PLATFORM=linux/arm64 IMAGE_DIGEST="$build_digest" \
-node scripts/ci/container-release.mjs verify-platform "$extracted_layout"
+node scripts/ci/container-release.ts verify-platform "$extracted_layout"
 ```
 
 For a manual **CI** run that requests native images, use that CI run’s own ID
@@ -172,18 +173,23 @@ use their own evidence. For local use, follow the
 
 ## Prepare and publish
 
-1. Merge the reviewed workflow and source changes to `main`. Wait for that exact
-   main **push** run of `.github/workflows/ci.yml` to finish successfully, including
-   its `CI Required` job. A PR merge SHA or a matching check name is insufficient.
-2. Manually dispatch **Enterprise Containers**, selecting branch `main`, its full
-   current `source_sha`, and that `ci_run_id`. Leave `publish` false for no-push
-   preparation. If main moved, select the new SHA and its own completed CI run.
+1. Merge reviewed changes to `main`. Wait for that commit’s
+   `.github/workflows/ci.yml` **push** run and its `CI Required` job to succeed.
+   A PR check is insufficient. To look up the inputs with Node 24 and `gh`, run
+   `node scripts/ci/container-source.ts "$REVIEWED_SHA"` with the full commit ID.
+   This read-only command prints `source_sha` and `ci_run_id` as JSON.
+2. Manually dispatch **Enterprise Containers** on `main` with those inputs.
+   Leave `publish` false for no-push preparation. The workflow rechecks both
+   inputs. If `main` moved, review the new commit and select its own CI run.
 3. To publish, dispatch with `publish` true after reviewing the SHA, CI run,
    and [package setup](#confirm-package-linkage). Leave `image_tag` blank to
-   update `latest` for both images, or enter a custom tag to update that tag
-   instead. The tag can contain up to 128 ASCII letters, digits, underscores,
-   periods, and hyphens; it must start with a letter, digit, or underscore.
+   update `latest` for both images, or enter a custom alias such as `candidate`.
+   The alias can contain up to 128 ASCII letters, digits, underscores, periods,
+   and hyphens. It must start with a letter, digit, or underscore.
    Tags beginning with `sha-` or `bootstrap-` are reserved, case-insensitively.
+   Release version tags, including prerelease versions, are also reserved. If
+   the workflow reports `Release version tags are reserved.`, choose a different
+   alias or leave `image_tag` blank.
    The selected alias is mutable and an existing tag can be replaced.
    Each platform builds natively; runtime smoke loads that export on a fresh
    native runner, while controller smoke remains with its build.
@@ -199,10 +205,8 @@ use their own evidence. For local use, follow the
    `container-publication-<run-id>-<attempt>` receipt for deployment. Each image
    receives an immutable `sha-<source-sha>` tag, the selected mutable alias,
    and, only with `publish_chart: true`, an OCE version tag matching the chart.
-   The image-only `container-publication` receipt records the source tags and alias for
-   promotion and recovery. Existing source and version tags cannot be replaced
-   by different bytes. Publication does not create a Git tag, GitHub release,
-   or deployment.
+   The image receipt records source tags and the alias for
+   promotion and recovery. Conflicting source or version tags stop publication.
 
 Image publication defaults to `publish_chart: false` and needs no chart package.
 For a versioned chart release, also select `publish_chart: true` and follow
@@ -246,6 +250,10 @@ Recovery restores source tags only and does not move aliases.
 
 ## Recover a partial publication
 
+For **Release OCE**, [recover an image-only publication](README.md#recover-an-image-only-publication)
+or [recover the full release](README.md#recover-a-partial-release).
+The procedure below covers **Enterprise Containers**.
+
 Preserve the original seven-day OCI artifacts. Do not rerun their producer: its
 attempt identity must remain unchanged. If those archives have expired, this
 recovery path cannot reconstruct their exact bytes.
@@ -257,13 +265,11 @@ on `main` with:
 - `source_sha`: the original image source SHA.
 - `preparation_run_id` and `preparation_attempt`: the original **Enterprise
   Containers** run. Validation, all four native preparation jobs, both runtime
-  smoke jobs, and both image assembly jobs must succeed. For older runs that assembled each image
-  in its preparation job, validation and both image jobs must succeed.
+  smoke jobs, and both image assembly jobs must succeed.
 - `workflow_ci_run_id`: successful main-push CI for the selected recovery workflow
   commit. This is separate from the original image's CI evidence in its seal.
 
-Native preparations that ran smoke inside `Prepare` jobs are unsupported by the
-current recovery gate. They require fresh full qualification, which does not
+Runs that tested runtime startup only inside the `Prepare` jobs are ineligible for recovery. They require fresh full qualification, which does not
 reconstruct their original bytes.
 
 Review the original digests and current public package settings before dispatch.
@@ -305,7 +311,7 @@ against its smoke receipt before including it in the final archive. Skopeo prese
 digests during publication. These are not provider, cluster, or registry
 end-to-end tests.
 
-Local gate and recovery tests: `node --test tests/integration/container-{release,resume,promote}.test.mjs`.
+Local gate and recovery tests: `node --test tests/integration/container-{release.test.mjs,resume.test.ts,promote.test.ts}`.
 Recovery tests use HTTP and transport fixtures; they prove gate ordering, original
 identity, conflict rejection, unchanged existing images, and receipt behavior.
 The [registry integration](../testing/docker.md#container-publication-registry-proof)

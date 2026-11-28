@@ -379,3 +379,43 @@ hand-provisioned external Keycloak stays as the "external" option (unchanged).
 - **Follow-ups (not in this strike):** wire the bundled Keycloak's PostgreSQL into `oae-backup` (identity
   state — [`backup.md`](backup.md); mind the AgentGateway backup-folder collision noted in the design);
   optional operator-CIDR for `/admin` instead of loopback-only.
+
+## 🟨 Strike 16 — Upstream sync to `7bc60e13` (2026-11-25), staged (branch `sync/upstream-7bc60e13`)
+
+A large upstream sync (1315 commits; OpenClaw advanced `513c1270`→`cf0b3bb0`). Done the
+`oae-upstream-sync` way, but **split into two landings** because two upstream refactors landed on
+seams OAE builds on — see [RFC-20261118-channel-egress](#) (per-Agent egress via Envoy, which
+**deletes `slack-proxy.mjs`**) and upstream's Credential Design 1.0 (which removed the console
+credential-UI symbols our OpenAI-compatible picker was wired into).
+
+**Stage 1 (this branch) — platform delta only.** All ~1300 commits merged; conflicts confined to the
+known hook seams. Resolutions:
+
+- **Kept (re-applied on upstream):** the Hermes/Claude runtime wrap in
+  [`installation-config.ts`](../../apps/controller/src/composition/installation-config.ts) (now over
+  upstream's `selection` object), and the edge "Open Agent" link in
+  [`detail.mts`](../../apps/controller/src/console/agents/detail.mts).
+- **Took upstream (OAE console bits staged for Stage 2):** the channel-requirements path in
+  [`kubernetes/index.ts`](../../apps/controller/src/drivers/compute/kubernetes/index.ts) now uses
+  upstream's channel-egress model; `slack-proxy.mjs` deleted; the OpenAI-compatible provider picker and
+  `credentialRegistration` flows in [`create.mts`](../../apps/controller/src/console/agents/create.mts)
+  dropped; the conformance rewrite in `kubernetes-compute.test.mjs` and the Teams credentials test taken
+  from upstream.
+- **Class A** pins inherited verbatim (`openclaw-source.json`, `runtime/Dockerfile` == target);
+  **Class B** pins unchanged (`HERMES_IMAGE`, `CLAUDE_CODE_VERSION`, `MSTEAMS_VERSION=2026.10.8`).
+- **Verified:** `tsc --build` clean (0 errors); conformance run; **Embedded-Teams** (the
+  `@openclaw/msteams` plugin) must be re-verified on the testbed/VPS against the new OpenClaw base
+  (unsigned `POST /api/messages` → `401`), since OpenClaw moved.
+
+**Temporarily given up in Stage 1 (Dedicated Agents only; Embedded unaffected):**
+
+- **Teams on Dedicated Agents** — relied on the deleted `slack-proxy.mjs` host allowance.
+- **OpenAI-compatible provider picker** — the create-agent console option; the provider backend survives,
+  only the new-agent form picker is dropped.
+
+**Stage 2 (next strike) — re-home both onto the new upstream seams.** Implement a Teams Channel Driver
+declaring Microsoft Bot Framework destinations through upstream's `enableRouting()` contract
+(`packages/contracts/.../channel/index.ts`), and re-wire the OpenAI-compatible picker onto upstream's
+refactored credential UI. Restore the dropped OAE tests then. Read `specs/rfcs/20261118-channel-egress.md`
+
+- `specs/plans/0043-channel-egress.md` first.

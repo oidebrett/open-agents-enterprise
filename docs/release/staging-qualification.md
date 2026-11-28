@@ -100,7 +100,7 @@ For local command coverage, run:
 
 ```sh
 node --test tests/integration/staging-qualification.test.ts
-node scripts/ci/run-tests.mjs audit
+node scripts/ci/run-tests.ts audit
 ```
 
 The command test uses local Git history and independent GitHub and Docker
@@ -118,8 +118,14 @@ fails validation. With all three omitted and `rehearse_signin` off, the original
 
 The pair job validates two ordered main publications and their underlying CI
 runs and verifies each downloaded receipt before using its registry references.
-It pulls only three Linux/amd64 images: the two controllers and the **previous
-runtime**, which remains fixed. Each selected image needs a publication seal
+Before pulling images, it checks the controller build inputs and migration tree
+of each release against the reviewed sign-in profile. The commits must differ.
+Changes outside those inputs are allowed.
+
+If the inputs or migration tree differ from the profile, review the changes and
+test expectations before approving a matching profile. For a compatible pair,
+the job pulls three Linux/amd64 images. It uses both controllers and keeps the
+**previous runtime** fixed. Each selected image needs a publication seal
 with its platform manifest and config digests. An older seal without these
 fields can still be used for the original single-release check. A source tag,
 a local image, or a preparation-only artifact cannot substitute for a
@@ -132,9 +138,9 @@ read-only package permissions apply. No model or cluster credentials are needed.
 
 After preparation succeeds, the job uploads `staging-pair-images.json` and
 `staging-signin-plan.json`. These files remain available if a later installed
-rehearsal fails. The plan binds the observed images to the intended
-sign-in test: the source inputs must match a reviewed controller reader profile
-and both releases must share its migration tree. The current profile is the v3
+rehearsal fails. The planner repeats the source comparison and binds the observed
+images to the intended sign-in test: the source inputs must match a reviewed
+controller reader profile and both releases must share its migration tree. The current profile is the v3
 reader and catalog at `7e1ac6d88e3893c3d4e6444fb3b9b9776519a3fb`.
 Both releases must match its production-input projection. A change to those
 inputs requires a new review of the reader behavior and test expectations.
@@ -171,9 +177,11 @@ staging installation; no application, model or operator-cluster credentials are 
 
 Both controllers and the unchanged runtime must be reachable by their verified
 public digest from the node. The job also checks the exact PostgreSQL and Node
-support images. It builds the fixture CLI and selects the chart from the trusted
-workflow checkout. The two image generations share a populated database and
-one issuer across replacements.
+support images. It builds the fixture CLI from the trusted workflow checkout.
+For the reviewed v3 pair, the job copies that checkout's chart and sets the
+worker probes to the command present in both historical images. The initial
+installation and the OIDC configuration upgrade use the same copy. The two
+image generations share a populated database and one issuer across replacements.
 
 For two compatible v3 releases, the case checks forward and return replacement
 with live, one-use collection and replay refusal. The job refuses unreviewed
@@ -205,12 +213,14 @@ success receipt or invented suite results.
 The single-release job provides **container startup qualification on amd64**,
 not an installation or rollout. The installed private Git test lane builds a
 separate repository-service image and a runtime with a test CA through
-[first-agent-smoke](../../scripts/ci/first-agent-smoke.mjs); the two-image
+[first-agent-smoke](../../scripts/ci/first-agent-smoke.ts); the two-image
 publication receipt cannot supply that installation unchanged. Full Integration
 and QA Advisory retain their existing installation and provider requirements.
 
 For an installed sign-in rehearsal, use `staging-signin-qualification.json` as
-the success receipt. The pair inputs alone do not establish an installed result.
+the success receipt. If the selected case reports failure, the runner writes a
+private `case-result.json` with the case counts and the supervisor records its
+exit and descendant status. The case failure leaves qualification blocked.
 
 This workflow does not promote to production or prove staging readiness,
 installed Agent workflows, or arm64 behavior.

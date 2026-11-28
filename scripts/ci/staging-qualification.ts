@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { asRecord } from "../../packages/utils/src/index.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -13,17 +14,16 @@ import {
   repository,
   validateCi,
   validateContext,
-} from "./container-release.mjs";
-import { loadTestSuites } from "./test-suites.mjs";
+} from "./container-release.ts";
+import { field as jsonField, match } from "./container-release/metadata.ts";
+import { loadTestSuites } from "./test-suites.ts";
 
 const env = process.env;
-// Staging communicates through receipt files, never Actions command files.
-delete env.GITHUB_OUTPUT;
 const workflow = ".github/workflows/staging-qualification.yml";
 const maxReceiptBytes = 64 * 1024;
 const startupFiles = [
   ["images-packaging", "tests/integration/production-image-startup.test.mjs"],
-  ["images-runtime-startup", "tests/integration/runtime-image-startup.test.mjs"],
+  ["images-runtime-startup", "tests/integration/runtime-image-startup.test.ts"],
 ] as const;
 
 function decimal(value: unknown): string {
@@ -158,7 +158,11 @@ async function releaseProfile(root: string, sourceSha = env.SOURCE_SHA) {
     );
   }
   const suites = loadTestSuites(join(root, "scripts/ci/test-suites.json"));
-  assert.equal(nodeBaseImage, suites.lanes["images-packaging"].prepare.defaultEnv.NODE_BASE_IMAGE);
+  const packaging = jsonField(jsonField(suites, "lanes"), "images-packaging");
+  assert.equal(
+    nodeBaseImage,
+    jsonField(jsonField(jsonField(packaging, "prepare"), "defaultEnv"), "NODE_BASE_IMAGE"),
+  );
   return { nodeBaseImage, codexVersion };
 }
 
@@ -184,12 +188,13 @@ async function producer(
     workflow,
   );
   const main = await github(`repos/${repository}/branches/main`);
-  assert.equal(main.name, "main");
-  assert.equal(main.protected, true, "Main must be protected.");
-  assert.match(main.commit?.sha ?? "", /^[a-f0-9]{40}$/);
-  assert.equal(main.commit.sha.length, 40);
-  requireMainCommit(root, main.commit.sha);
-  git(root, ["merge-base", "--is-ancestor", env.GITHUB_WORKFLOW_SHA!, main.commit.sha]);
+  assert.equal(jsonField(main, "name"), "main");
+  assert.equal(jsonField(main, "protected"), true, "Main must be protected.");
+  const mainSha = jsonField(jsonField(main, "commit"), "sha") ?? "";
+  match(mainSha, /^[a-f0-9]{40}$/);
+  assert.equal(mainSha.length, 40);
+  requireMainCommit(root, mainSha);
+  git(root, ["merge-base", "--is-ancestor", env.GITHUB_WORKFLOW_SHA!, mainSha]);
   const profile = await releaseProfile(root, selection.SOURCE_SHA);
   const run = await github(`repos/${repository}/actions/runs/${selection.PUBLICATION_RUN_ID}`);
   const definition = await github(`repos/${repository}/actions/workflows/container-publish.yml`);
@@ -199,39 +204,50 @@ async function producer(
     "jobs",
   );
   const publish = jobs.filter(
-    (job: { name: string }) => job.name === "Publish exact OCI digests to public GHCR",
+    (job) => jsonField(job, "name") === "Publish exact OCI digests to public GHCR",
   );
   assert.equal(publish.length, 1, "Require the exact image publication job.");
-  assert.equal(publish[0].head_sha, selection.SOURCE_SHA);
-  assert.equal(publish[0].status, "completed");
-  assert.equal(publish[0].conclusion, "success", "The image publication job must succeed.");
+  assert.equal(jsonField(publish[0], "head_sha"), selection.SOURCE_SHA);
+  assert.equal(jsonField(publish[0], "status"), "completed");
+  assert.equal(
+    jsonField(publish[0], "conclusion"),
+    "success",
+    "The image publication job must succeed.",
+  );
   const artifacts = await githubPages(
     `repos/${repository}/actions/runs/${selection.PUBLICATION_RUN_ID}/artifacts`,
     "artifacts",
   );
   const matches = artifacts.filter(
-    (artifact: { name: string }) =>
-      artifact.name ===
+    (artifact) =>
+      jsonField(artifact, "name") ===
       `container-publication-${selection.PUBLICATION_RUN_ID}-${selection.PUBLICATION_ATTEMPT}`,
   );
   assert.equal(matches.length, 1, "Require the exact publication artifact.");
   const artifact = matches[0];
-  assert.equal(artifact.expired, false);
-  assert.equal(String(artifact.workflow_run?.id), selection.PUBLICATION_RUN_ID);
-  assert.equal(artifact.workflow_run?.head_sha, selection.SOURCE_SHA);
-  assert.ok(Number.isSafeInteger(artifact.id) && artifact.id > 0, "Require a numeric artifact ID.");
-  const artifactId = Number(artifact.id).toString(10);
-  assert.match(artifact.digest ?? "", /^sha256:[a-f0-9]{64}$/);
+  assert.equal(jsonField(artifact, "expired"), false);
+  assert.equal(
+    String(jsonField(jsonField(artifact, "workflow_run"), "id")),
+    selection.PUBLICATION_RUN_ID,
+  );
+  assert.equal(jsonField(jsonField(artifact, "workflow_run"), "head_sha"), selection.SOURCE_SHA);
+  const id = jsonField(artifact, "id");
   assert.ok(
-    Number.isSafeInteger(artifact.size_in_bytes) &&
-      artifact.size_in_bytes > 0 &&
-      artifact.size_in_bytes <= 1024 * 1024,
+    typeof id === "number" && Number.isSafeInteger(id) && id > 0,
+    "Require a numeric artifact ID.",
+  );
+  const artifactId = id.toString(10);
+  const digest = jsonField(artifact, "digest") ?? "";
+  match(digest, /^sha256:[a-f0-9]{64}$/);
+  const size = jsonField(artifact, "size_in_bytes");
+  assert.ok(
+    typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= 1024 * 1024,
     "Publication archive exceeds 1 MiB.",
   );
   return {
     root,
     selection,
-    artifact: { digest: artifact.digest, size_in_bytes: artifact.size_in_bytes },
+    artifact: { digest, size_in_bytes: size },
     artifactId,
     profile,
   };
@@ -363,23 +379,24 @@ async function receiptCi(
     "workflow_runs",
   );
   const matches = runs.filter(
-    (run: { id: number; run_attempt: number }) =>
-      String(run.id) === ciRunId && String(run.run_attempt) === ciAttempt,
+    (run) =>
+      String(jsonField(run, "id")) === ciRunId &&
+      String(jsonField(run, "run_attempt")) === ciAttempt,
   );
   assert.equal(matches.length, 1, "Receipt CI identity is not bound to a service run.");
   const candidate = matches[0];
-  const id = decimal(String(candidate.id));
-  const attempt = decimal(String(candidate.run_attempt));
+  const id = decimal(String(jsonField(candidate, "id")));
+  const attempt = decimal(String(jsonField(candidate, "run_attempt")));
   const definition = await github(`repos/${repository}/actions/workflows/ci.yml`);
-  assert.equal(candidate.repository?.full_name, repository);
-  assert.equal(candidate.head_repository?.full_name, repository);
-  assert.equal(candidate.head_branch, "main");
-  assert.equal(candidate.head_sha, sourceSha);
-  assert.equal(candidate.event, "push");
-  assert.equal(candidate.status, "completed");
-  assert.equal(candidate.conclusion, "success");
-  assert.equal(candidate.workflow_id, definition.id);
-  assert.equal(candidate.path, ".github/workflows/ci.yml");
+  assert.equal(jsonField(jsonField(candidate, "repository"), "full_name"), repository);
+  assert.equal(jsonField(jsonField(candidate, "head_repository"), "full_name"), repository);
+  assert.equal(jsonField(candidate, "head_branch"), "main");
+  assert.equal(jsonField(candidate, "head_sha"), sourceSha);
+  assert.equal(jsonField(candidate, "event"), "push");
+  assert.equal(jsonField(candidate, "status"), "completed");
+  assert.equal(jsonField(candidate, "conclusion"), "success");
+  assert.equal(jsonField(candidate, "workflow_id"), jsonField(definition, "id"));
+  assert.equal(jsonField(candidate, "path"), ".github/workflows/ci.yml");
   const run = await github(`repos/${repository}/actions/runs/${id}`);
   const jobs = await githubPages(
     `repos/${repository}/actions/runs/${id}/attempts/${attempt}/jobs`,
@@ -464,7 +481,7 @@ async function verifiedPair(previousPath: string, candidatePath: string, forPull
     candidate.selected.controller,
     "Require distinct controller digests.",
   );
-  return { previous, candidate };
+  return { root: pair.candidate.root, previous, candidate };
 }
 
 async function verifyPair(previousPath: string, candidatePath: string, directory: string) {
@@ -536,8 +553,7 @@ function stagedInput(
   return { reference, revision: publication.sourceSha, ...seal };
 }
 
-async function pullPair(previousPath: string, candidatePath: string, directory: string) {
-  const pair = await verifiedPair(previousPath, candidatePath, true);
+async function pullPair(pair: Awaited<ReturnType<typeof verifiedPair>>, directory: string) {
   const previousController = stagedInput(pair.previous, "controller");
   const candidateController = stagedInput(pair.candidate, "controller");
   const fixedRuntime = stagedInput(pair.previous, "runtime");
@@ -658,15 +674,54 @@ function signinBuildInputs(root: string, revision: string) {
     "pnpm-lock.yaml",
     "scripts/build-console-metadata.mjs",
     "scripts/migrate-production.mjs",
+    "scripts/migrate-production.ts",
     "scripts/migration-history.mjs",
     "scripts/migration-catalog.mjs",
+    "scripts/migration-catalog.ts",
+    "scripts/migration-history-preflight.ts",
     "scripts/bootstrap-installation.mjs",
+    // The reviewed controller image copied this historical entry point.
     "scripts/auth-maintain.mjs",
     "scripts/auth-maintain.ts",
     "scripts/lib",
     "scripts/production-healthcheck.mjs",
+    "scripts/production-healthcheck.ts",
   ]);
   return createHash("sha256").update(projection).digest("hex");
+}
+
+function signinCompatibility(root: string, previousSha: string, currentSha: string) {
+  const known = signinReferences.map(({ source, version }) => ({
+    source,
+    version,
+    digest: signinBuildInputs(root, source),
+  }));
+  const select = (source: string, side: "previous" | "candidate") => {
+    const digest = signinBuildInputs(root, source);
+    const origin = known.find((entry) => entry.digest === digest);
+    assert.ok(
+      origin,
+      `Unclassified sign-in reader (${side}): review the changed controller inputs before running this case.`,
+    );
+    return { source, version: origin.version, reviewedSource: origin.source, buildInputs: digest };
+  };
+  const previous = select(previousSha, "previous");
+  const candidate = select(currentSha, "candidate");
+  assert.equal(candidate.version, 3, "Select an activated candidate.");
+  const reference = signinReferences[0].source;
+  const tree = (source: string) => git(root, ["rev-parse", source + ":migrations"]).trim();
+  const migrationTree = tree(reference);
+  assert.equal(
+    tree(previousSha),
+    migrationTree,
+    "Previous migration tree differs from the reviewed history.",
+  );
+  assert.equal(
+    tree(currentSha),
+    migrationTree,
+    "Candidate migration tree differs from the reviewed history.",
+  );
+  return { previous, candidate, migrationTree };
 }
 
 async function signinPlan(directory: string, producedHash: string | undefined) {
@@ -738,37 +793,13 @@ async function signinPlan(directory: string, producedHash: string | undefined) {
     assert.notEqual(images.previousController[key], images.candidateController[key]);
   }
 
-  const known = signinReferences.map(({ source, version }) => ({
-    source,
-    version,
-    digest: signinBuildInputs(root, source),
-  }));
-  const select = (source: string) => {
-    const digest = signinBuildInputs(root, source);
-    const origin = known.find((entry) => entry.digest === digest);
-    assert.ok(
-      origin,
-      "Unclassified sign-in reader: review the changed controller inputs before running this case.",
-    );
-    return { source, version: origin.version, reviewedSource: origin.source, buildInputs: digest };
-  };
-  const previous = select(previousSha);
-  const candidate = select(currentSha);
-  assert.equal(candidate.version, 3, "Select an activated candidate.");
-  const reference = signinReferences[0].source;
-  const tree = (source: string) => git(root, ["rev-parse", source + ":migrations"]).trim();
-  const migrationTree = tree(reference);
-  assert.equal(tree(previousSha), migrationTree);
-  assert.equal(tree(currentSha), migrationTree);
-  const manifestPath = reference + ":migrations/meta/_canonical-history.json";
-  const catalogManifest = JSON.parse(git(root, ["cat-file", "blob", manifestPath]));
+  const compatibility = signinCompatibility(root, previousSha, currentSha);
+  const manifestPath = compatibility.migrationTree + ":meta/_canonical-history.json";
   const plan = {
     kind: "signin-rehearsal-expectations",
     fixture: "v3-to-v3",
-    previous,
-    candidate,
-    migrationTree,
-    catalogManifest,
+    ...compatibility,
+    catalogManifest: JSON.parse(git(root, ["cat-file", "blob", manifestPath])),
     stagedImagesSha256: producedHash,
     workflowSha: env.GITHUB_WORKFLOW_SHA,
     installation: env.STAGING_INSTALLATION,
@@ -834,9 +865,17 @@ async function smoke(directory: string) {
     assert.equal(image.Config.Labels["org.opencontainers.image.revision"], env.SOURCE_SHA);
   }
   const state = join(directory, "staging-runtime-state.json");
-  const { prepareRuntimeImageSmoke } = await import(
-    pathToFileURL(join(root, "scripts/ci/prepare.mjs")).href
+  const preparationModule: unknown = await import(
+    pathToFileURL(join(root, "scripts/ci/prepare.ts")).href
   );
+  const smoke = asRecord(preparationModule)?.prepareRuntimeImageSmoke;
+  if (typeof smoke !== "function") {
+    throw new Error("The selected checkout does not export runtime image smoke preparation.");
+  }
+  const prepareRuntimeImageSmoke = smoke as Pick<
+    typeof import("./prepare.ts"),
+    "prepareRuntimeImageSmoke"
+  >["prepareRuntimeImageSmoke"];
   const prepared = await prepareRuntimeImageSmoke({
     image: proof.imageIds.runtime,
     statePath: state,
@@ -847,7 +886,7 @@ async function smoke(directory: string) {
       execFileSync(
         process.execPath,
         [
-          "scripts/ci/run-tests.mjs",
+          "scripts/ci/run-tests.ts",
           "run",
           lane,
           "--file",
@@ -886,7 +925,9 @@ async function smoke(directory: string) {
   );
 }
 
-try {
+async function main() {
+  // Staging communicates through receipt files, never Actions command files.
+  delete env.GITHUB_OUTPUT;
   const [command, path, candidatePath, ...extra] = process.argv.slice(2);
   if (command === "validate-pair") {
     await validatePair();
@@ -906,15 +947,21 @@ try {
         path && candidatePath && extra.length === 0,
         "Require the previous and candidate archive directories.",
       );
-      if (command === "prepare-signin") {
-        // Never adopt an existing receipt. Its exclusive writer must succeed in this
-        // invocation, then the planner must see exactly the bytes that writer returned.
-        const producedHash = await pullPair(path, candidatePath, env.RUNNER_TEMP);
-        await signinPlan(env.RUNNER_TEMP, producedHash);
-      } else if (command === "pull-pair") {
-        console.log(await pullPair(path, candidatePath, env.RUNNER_TEMP));
-      } else {
+      if (command === "verify-pair") {
         await verifyPair(path, candidatePath, env.RUNNER_TEMP);
+      } else {
+        const pair = await verifiedPair(path, candidatePath, true);
+        if (command === "prepare-signin") {
+          signinCompatibility(pair.root, pair.previous.sourceSha, pair.candidate.sourceSha);
+        }
+        const producedHash = await pullPair(pair, env.RUNNER_TEMP);
+        if (command === "prepare-signin") {
+          // Require the receipt written exclusively by this invocation and recheck
+          // the source pair before handing the plan to the installed harness.
+          await signinPlan(env.RUNNER_TEMP, producedHash);
+        } else {
+          console.log(producedHash);
+        }
       }
     } else if (command === "pull") {
       assert.ok(path, "Publication receipt path is required.");
@@ -924,7 +971,11 @@ try {
       await smoke(env.RUNNER_TEMP);
     }
   }
-} catch (error) {
-  console.error(error instanceof Error ? error.message : "Staging qualification failed.");
-  process.exitCode = 1;
+}
+
+if (import.meta.main) {
+  main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : "Staging qualification failed.");
+    process.exitCode = 1;
+  });
 }
