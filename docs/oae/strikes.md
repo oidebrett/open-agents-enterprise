@@ -419,3 +419,36 @@ declaring Microsoft Bot Framework destinations through upstream's `enableRouting
 refactored credential UI. Restore the dropped OAE tests then. Read `specs/rfcs/20261118-channel-egress.md`
 
 - `specs/plans/0043-channel-egress.md` first.
+
+## 🟨 Strike 17 — Stage 2 re-home: Teams Channel Driver (RFC-0044) (branch `claude/strike17-rehome-e2605b`, `a1d5638456`)
+
+New `apps/controller/src/drivers/channel/teams.ts` `TeamsChannelDriver` whose `enableRouting()`
+declares the Bot Framework / Entra / Graph destinations the deleted `slack-proxy.mjs` patch used to
+admit; registered as provider `msteams` in `composition/installation-config.ts`. Restored the OAE
+Teams conformance + console-credentials tests. tsc clean; 0 new conformance failures. Validated
+statically that the channel deploys and the egress listener programs; **not** proven as a Teams
+round-trip — that is Strike 18. Done-not-landed (no merge to `oae`).
+
+## 🟨 Strike 18 — Teams end-to-end under RFC-0044 (branch `claude/strike18-teams-e2e-*`)
+
+Make Teams work end-to-end again across the required harnesses under RFC-0044. The 2026-11-28 live
+test (Codex) peeled four layers; this strike resolves Layer 2 in code and Layers 3–4 by
+analysis + docs.
+
+- **Layer 1** (EnvoyPatchPolicy) — already fixed in manidae `dev` (`3d2b85b1`).
+- **Layer 2** (fixed) — the OpenClaw gateway's Node runtime ignored `HTTPS_PROXY`, so the bundled
+  `@openclaw/msteams` plugin reached Microsoft directly and the per-Agent egress NetworkPolicy
+  dropped it. Fix: `ENV NODE_USE_ENV_PROXY=1` in `deploy/oae/runtime-claude/Dockerfile` (Node ≥24
+  honors proxy env for `http`/`https` + `fetch`; inert where `HTTPS_PROXY` is unset, i.e. the
+  Harness Pod). Add-only, OAE-owned, no upstream launch code touched.
+- **Layer 3** (`message_tool_only` reply delivery) — lives in the OpenClaw runtime (not vendored);
+  scoped to Dedicated **external-harness** gateways. Needs a live grep / OpenClaw source. Embedded
+  OpenClaw and Hermes deliver natively and don't depend on it.
+- **Layer 4** (per-harness matrix) — OpenClaw ships Teams on **Embedded** (direct egress; Dedicated
+  OpenClaw needs an OpenShell sandbox driver the manidae profile doesn't select); **Claude Code**
+  Dedicated uses the Layer-2 fix; **Hermes** is direct-egress (own NetworkPolicy, not RFC-0044);
+  **Claude Gateway** is N/A (outbound only).
+
+Full per-layer status, the per-harness matrix, and the turnkey live-validation steps:
+[teams-rehome-strike18.md](teams-rehome-strike18.md). Live fresh-VPS round-trip still pending;
+nothing landed to `oae`.

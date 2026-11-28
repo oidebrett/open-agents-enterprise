@@ -194,11 +194,28 @@ console-fixes note under [step 2](#2-enable-teams-on-the-agent--console).
 
 ## Dedicated Agents
 
-The Installation's channel runtime is on (`channels.managedSlackProxy: true` in the profile input),
-and the managed channel proxy (`apps/controller/src/slack-proxy.mjs`) also allows Microsoft's
-Bot Framework, Entra sign-in and Graph hosts (verified: those 200, other hosts 403). A Dedicated
-gateway reaches Microsoft through it (`HTTPS_PROXY`), as Slack does. Not yet proven end to end:
-needs a Dedicated (Codex) Agent, i.e. an OpenAI key.
+Since the big upstream sync, Dedicated channel egress goes through **RFC-0044 per-Agent Envoy
+channel egress**, not the old bundled `slack-proxy.mjs` (deleted upstream). OAE's
+`TeamsChannelDriver` (`apps/controller/src/drivers/channel/teams.ts`, provider `msteams`) declares
+the Microsoft Bot Framework / Entra / Graph destinations through the driver's `enableRouting()`
+contract; Compute programs a dedicated Envoy CONNECT listener for the Agent and sets `HTTPS_PROXY`
+on the gateway to it. The install must have channel egress available (manidae `dev` enables the
+Envoy `enableEnvoyPatchPolicy` extension and restarts Envoy Gateway, `3d2b85b1`; without it channel
+deploys fail `DEPENDENCY_UNAVAILABLE` at `gateway_channel_network_policy`).
+
+The bundled `@openclaw/msteams` plugin runs inside the gateway's Node process, so that process must
+**honor `HTTPS_PROXY`** or its Bot Framework JWT fetch and replies go direct and are dropped by the
+per-Agent egress NetworkPolicy. The OAE runtime image sets `NODE_USE_ENV_PROXY=1`
+(`deploy/oae/runtime-claude`) so Node's `http`/`https` and `fetch` route through the channel-egress
+proxy; it is inert where `HTTPS_PROXY` is unset (the Harness/agent Pod).
+
+This path applies to **Dedicated Claude Code** (and Codex). **OpenClaw** runs Teams on **Embedded**
+(direct egress, no proxy — above); Dedicated OpenClaw additionally needs an OpenShell Sandbox Driver
+in the install profile, which the manidae package does not select today. **Hermes** reaches
+Microsoft through its own direct-egress NetworkPolicy, not this proxy. See
+[teams-rehome-strike18.md](teams-rehome-strike18.md) for the full per-harness matrix, the reply
+delivery (`message_tool_only`) investigation, and the turnkey live-validation steps. Not yet proven
+end to end on a Dedicated Agent since the sync.
 
 ## Hermes
 

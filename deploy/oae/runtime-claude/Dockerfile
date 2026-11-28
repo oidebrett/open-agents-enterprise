@@ -42,3 +42,16 @@ ENV DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_TELEMETRY=1 \
     DISABLE_ERROR_REPORTING=1
+
+# RFC-0044 channel egress: Compute sets HTTPS_PROXY on a Dedicated channel Gateway to its assigned
+# Envoy CONNECT listener (apps/controller/.../kubernetes/index.ts). The bundled @openclaw/msteams
+# plugin's Bot Framework client (JWT key fetch from login.botframework.com, and outbound replies to
+# the serviceUrl under smba.trafficmanager.net) must leave through that proxy, or the per-Agent
+# egress NetworkPolicy drops its direct connection (observed: `connect ECONNREFUSED …:443`). Node's
+# built-in http/https and fetch/undici ignore HTTPS_PROXY unless told to; NODE_USE_ENV_PROXY=1 (Node
+# >=24, and the runtime pins 24.22.1) makes them honor HTTPS_PROXY / NO_PROXY natively — the same
+# env-driven routing upstream's strands-box preload carries into the Harness sandbox
+# (deploy/runtime/strands-box/proxy-preload.mjs). It is a no-op wherever HTTPS_PROXY is unset, so it
+# is inert in the Harness/agent Pod (which never receives HTTPS_PROXY) and active only in the channel
+# Gateway. OAE-owned and add-only; no upstream launch code is touched. docs/oae/teams.md
+ENV NODE_USE_ENV_PROXY=1
