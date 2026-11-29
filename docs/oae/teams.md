@@ -59,7 +59,7 @@ Dedicated Agents). Scroll the drawer past App ID / Tenant ID to reach **Teams ap
 - **Save**. On save the Agent's service principal is granted `operate` on the Secret, and
   `oae-edge sync` publishes the `/api/messages` route.
 
-> **Console fixes (ride the next controller image rebuild):** two console-only bugs were fixed on
+> **Console fixes (ride the next controller image rebuild):** three console-only bugs were fixed on
 > `oae` but only reach deploys after a multi-arch controller rebuild + re-pin in manidae:
 >
 > - A **duplicate "Enable Microsoft Teams" checkbox** in the drawer (the shared drawer already
@@ -67,8 +67,13 @@ Dedicated Agents). Scroll the drawer past App ID / Tenant ID to reach **Teams ap
 > - The drawer **save gate refused channels on Embedded Agents** ("Channels require Dedicated
 >   execution."), missing the `provider.embedded !== true` exemption the backend already applies
 >   (`EMBEDDED_DIRECT_CHANNELS = ["msteams"]`). Fixed in `shared-ui.mts`.
+> - The **create-form gate** refused the same ("Channels require Dedicated execution. Select Dedicated
+>   under Runtime details…") — a separate blanket check on the agent-creation form that did not honour
+>   `EMBEDDED_DIRECT_CHANNELS`. Harnesses that are Embedded-only (Claude Code, Claude Gateway) could not
+>   be Teams-enabled at all, since the form offers no Dedicated option for them. Fixed in `create.mts`
+>   (OAE `requiresDedicatedForChannels`, mirroring the backend list). Strike 18.
 >
-> Until the rebuilt image is deployed, an Embedded Agent cannot be Teams-enabled through the drawer
+> Until the rebuilt image is deployed, an Embedded Agent cannot be Teams-enabled through the console
 > — use the `occ` path below.
 
 ### 2b. Enable Teams on the Agent — `occ` CLI fallback
