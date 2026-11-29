@@ -140,8 +140,9 @@ via CI (`oae-images.yml`) still open.
   layered via `runtime-claude`'s existing `ARG OCE_RUNTIME_IMAGE` — pointed at our from-source base
   instead of a published image. One shared build path (`deploy/oae/images/build-images.sh`) used by
   `.github/workflows/oae-images.yml` (OAE-owned, `workflow_dispatch`, publishes multi-arch to
-  `docker.io/oideibrett/open-agents-enterprise-*`, tag `sha-<commit>` — Docker Hub, to match the
-  manidae-cloud pins and the edge image).
+  `ghcr.io/oidebrett/open-agents-enterprise-*`, tag `sha-<commit>` — GHCR, authenticated with the
+  built-in `GITHUB_TOKEN`, no repo secrets; packages set Public so the cluster pulls anonymously.
+  Registry migrated from Docker Hub in strike 19, see `docs/oae/images.md`).
   - ✅ All three images built from source and verified on the Oracle testbed (2026-11-13, native
     arm64), with a capped `docker-container` builder (`max-parallelism=1`, 3 CPU, 14 GiB) and no
     impact on the co-resident AgentGateway: controller (Node 24.22.1, 64 migrations); `runtime-base`
