@@ -21,8 +21,10 @@ The key move: `runtime-claude/Dockerfile` already takes `ARG OCE_RUNTIME_IMAGE`.
 at **our from-source `runtime-base`** instead of upstream's published runtime — no Dockerfile change,
 the published-image dependency is simply no longer used.
 
-Registry prefix: `docker.io/oideibrett/open-agents-enterprise-*`, tag `sha-<oae-commit>` (Docker Hub,
-to match the manidae-cloud OAE pins and the edge image).
+Registry prefix: `ghcr.io/oidebrett/open-agents-enterprise-*`, tag `sha-<oae-commit>` (GitHub
+Container Registry). GHCR lets Actions authenticate with the built-in `GITHUB_TOKEN` (no repo
+secrets) and has no pull rate limit. The GitHub repo is public, so each published package is set to
+**Public** (see "After publishing") and the cluster pulls anonymously — no pull secret needed.
 
 The build reuses upstream's own pins so a sync that bumps them is picked up automatically:
 `NODE_BASE_IMAGE` from `scripts/ci/test-suites/images-packaging.json`, and the OpenClaw source
@@ -37,7 +39,7 @@ One script, shared by CI and by-hand runs:
 # local, host arch, no push (single arch --loads the chain end to end)
 deploy/oae/images/build-images.sh
 
-# publish multi-arch to Docker Hub
+# publish multi-arch to GHCR (requires `docker login ghcr.io` locally; CI uses GITHUB_TOKEN)
 deploy/oae/images/build-images.sh --platform linux/amd64,linux/arm64 --push --tag latest
 ```
 
@@ -50,7 +52,9 @@ is only built when `runtime-base` is materialised (a push, or a single-arch `--l
 [`.github/workflows/oae-images.yml`](../../.github/workflows/oae-images.yml) — **OAE-owned**, not one
 of upstream's dormant workflows (OAE.md "GitHub Actions"). `workflow_dispatch` only; it never fires
 on push. Inputs: `ref` (default `oae`), `push` (off = dry run), `mutable_tag`, `hermes`. Publishing
-pushes to Docker Hub, so it needs repo secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
+pushes to GHCR using the built-in `GITHUB_TOKEN` (the job declares `packages: write`) — **no repo
+secrets**. The old `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` secrets are no longer used and can be
+deleted.
 
 ## Resource notes
 
@@ -78,7 +82,19 @@ A build box without Node supplies the pins via env (`NODE_BASE_IMAGE`, `OPENCLAW
 
 ## After publishing
 
-1. Verify on the Oracle testbed (`docs/oae/testbed.md`) via `oae-upgrade`, pinned to the new images
+1. **Set each new package Public (one-time, manual, per package).** A freshly published GHCR package
+   is private by default. The repo is public, so each `open-agents-enterprise-*` package must be made
+   Public once — then the cluster pulls anonymously (no pull secret, no Docker Hub pull rate limit).
+   Container-package visibility is **not** settable through the REST API or `GITHUB_TOKEN`; use the
+   web UI: `https://github.com/users/oidebrett/packages/container/<package>/settings` →
+   _Danger Zone_ → _Change visibility_ → Public, for each of `open-agents-enterprise-controller`,
+   `-runtime-base`, `-runtime`, and (if built) `-runtime-hermes`. Confirm with a logged-out pull:
+
+   ```bash
+   docker logout ghcr.io; docker pull ghcr.io/oidebrett/open-agents-enterprise-runtime:<tag>
+   ```
+
+2. Verify on the Oracle testbed (`docs/oae/testbed.md`) via `oae-upgrade`, pinned to the new images
    by digest.
-2. Only then pin the new commit and image digests in manidae-cloud (`oce.py`) and deploy preprod —
+3. Only then pin the new commit and image digests in manidae-cloud (`oce.py`) and deploy preprod —
    the same release gate as an upstream sync (`oae-upstream-sync` skill, step 3).

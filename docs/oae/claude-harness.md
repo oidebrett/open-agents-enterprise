@@ -21,7 +21,7 @@ through Claude Code instead of OpenClaw's own loop. Verified on Oracle, 2026-11-
   Embedded, otherwise treated as OpenClaw. Browser suites assert it.
 - **Runtime image** (`deploy/oae/runtime-claude/`): OCE's published runtime image plus a pinned
   `@anthropic-ai/claude-code` (2.1.312), auto-update and non-essential traffic off. Published as
-  `docker.io/oideibrett/open-agents-enterprise-runtime-claude`; set as the installation's
+  `ghcr.io/oidebrett/open-agents-enterprise-runtime-claude`; set as the installation's
   `runtime.image`. Every OpenClaw Agent uses it from its next deployment; it differs from the
   base only by Claude Code.
 
