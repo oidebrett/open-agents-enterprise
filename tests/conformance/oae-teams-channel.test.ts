@@ -17,6 +17,10 @@ import { TeamsChannelDriver } from "../../apps/controller/src/drivers/channel/te
 import { SlackChannelDriver } from "../../apps/controller/src/drivers/channel/slack.ts";
 import { resolveChannelRouting } from "../../apps/controller/src/drivers/channel/routing.ts";
 import { requireSupportedChannelDestinations } from "../../apps/controller/src/drivers/compute/kubernetes/channel-egress-policy.ts";
+import {
+  requireChannelTopology,
+  EMBEDDED_DIRECT_CHANNELS,
+} from "../../apps/controller/src/drivers/compute/kubernetes/configuration-rules.ts";
 
 const dns = (name: string, match: "exact" | "subdomains"): NetworkDestinationRule => ({
   destination: { kind: "dns", name, match },
@@ -116,5 +120,41 @@ test("the Teams Channel Driver satisfies the Channel Driver contract", async () 
       assert.equal((error as { reason?: string }).reason, "unavailable");
       return true;
     },
+  );
+});
+
+// OAE: msteams is a direct-egress channel. An Embedded Agent serves it over the gateway's own
+// egress, so the Kubernetes Compute driver's enabledChannels() reports no managed channel routing
+// for such an Agent — skipping the channel-egress guard and the per-Agent proxy binding/HTTPS_PROXY
+// that would otherwise refuse the Embedded runtime's direct public egress. requireChannelTopology is
+// the policy that gates this exemption; these cases pin it so the Compute-driver skip stays correct.
+// docs/oae/teams.md
+test("requireChannelTopology exempts Embedded Agents whose channels are all EMBEDDED_DIRECT_CHANNELS", () => {
+  const createError = (setting: string, requirement: string) =>
+    new Error(`${setting}: ${requirement}`);
+
+  // msteams is the direct-egress channel the Embedded path depends on.
+  assert.ok(EMBEDDED_DIRECT_CHANNELS.includes("msteams"));
+
+  // Embedded + only direct-egress channels: allowed even with no managed channel runtime installed.
+  assert.doesNotThrow(() =>
+    requireChannelTopology(["msteams"], { embedded: true, channelRuntime: false }, createError),
+  );
+
+  // Embedded + a channel NOT in EMBEDDED_DIRECT_CHANNELS (slack): still requires a Dedicated workload.
+  assert.throws(
+    () => requireChannelTopology(["slack"], { embedded: true, channelRuntime: true }, createError),
+    /dedicated Agent workload/,
+  );
+
+  // Embedded + a mix that includes a non-direct channel: not exempt (every provider must qualify).
+  assert.throws(
+    () =>
+      requireChannelTopology(
+        ["msteams", "slack"],
+        { embedded: true, channelRuntime: true },
+        createError,
+      ),
+    /dedicated Agent workload/,
   );
 });

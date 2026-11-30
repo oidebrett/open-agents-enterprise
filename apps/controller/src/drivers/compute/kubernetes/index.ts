@@ -261,6 +261,7 @@ import {
 } from "../native-gateway-transport.ts";
 import { validateCodexApprovalPolicySetting } from "../../../gateway/codex-approval-policy.ts";
 import {
+  EMBEDDED_DIRECT_CHANNELS,
   enabledChannelProviders,
   OPENCLAW_GATEWAY_PASSWORD,
   requireChannelTopology,
@@ -16483,6 +16484,19 @@ chmodSync(${JSON.stringify(nodeStatePath)}, 0o700);`;
       preparationSettingError,
     );
     if (providers.length === 0) {
+      return undefined;
+    }
+    // OAE: an Embedded Agent whose channels are all in EMBEDDED_DIRECT_CHANNELS (e.g. Microsoft
+    // Teams) serves them over the Embedded gateway's own direct egress — the same egress it already
+    // holds for its model — with no managed per-Agent channel proxy or HTTPS_PROXY. Reporting "no
+    // managed channel routing" here is the single point that carries the EMBEDDED_DIRECT_CHANNELS
+    // exemption (already made at the console create-gate and requireChannelTopology) through the
+    // Compute driver: it skips both the channel-egress guard (which would refuse the Embedded
+    // runtime's direct public egress) and the Gateway's channel-proxy binding/HTTPS_PROXY. The
+    // msteams plugin and the edge's /api/messages route are driven by the Agent's Configuration, not
+    // by this routing object, so they are unaffected. Upstream's managed egress is unchanged for
+    // Dedicated channel Gateways. docs/oae/teams.md
+    if (embedded && providers.every((provider) => EMBEDDED_DIRECT_CHANNELS.includes(provider))) {
       return undefined;
     }
     const requirements = resolveChannelRouting(providers, this.channelDrivers);

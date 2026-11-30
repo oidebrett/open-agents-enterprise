@@ -18,9 +18,15 @@ sideloaded Teams app package (not yet tested — see
 Why Embedded needs no proxy: OCE sends channel traffic through `runtime.channels` (an allowlisting
 CONNECT proxy, Slack hosts only) by setting `HTTPS_PROXY` on a Dedicated gateway. An Embedded
 gateway also makes the model calls and runs tools, so that would break them; it already has direct
-public egress for its model, which reaches Microsoft's hosts (verified). The Teams app password
-arrives as an Agent-only Secret binding next to the model key it already holds. Teams on a
-Dedicated Agent still needs OCE's channel runtime plus Microsoft hosts in the proxy (not done).
+public egress for its model, which reaches Microsoft's hosts (verified). So the Kubernetes Compute
+driver's `enabledChannels()` reports **no managed channel routing** for an Embedded Agent whose
+channels are all in `EMBEDDED_DIRECT_CHANNELS`: the driver then skips both upstream's RFC-0044
+channel-egress guard — which would otherwise refuse the Embedded runtime's direct public egress
+(`allow-agent-runtime`) with `ChannelPublicEgressPolicyConflict` / `DEPENDENCY_UNAVAILABLE` at
+`gateway_channel_network_policy` — and the per-Agent proxy binding and `HTTPS_PROXY` the gateway
+deployment would otherwise require. The Teams app password arrives as an Agent-only Secret binding
+next to the model key it already holds. Teams on a Dedicated Agent still needs OCE's channel runtime
+plus Microsoft hosts in the proxy (not done).
 
 ## Security of the public path
 
@@ -75,6 +81,16 @@ Dedicated Agents). Scroll the drawer past App ID / Tenant ID to reach **Teams ap
 >
 > Until the rebuilt image is deployed, an Embedded Agent cannot be Teams-enabled through the console
 > — use the `occ` path below.
+
+> **Compute-driver fix (same controller rebuild):** even once a draft is saved, an Embedded Teams
+> Agent failed to **deploy** — the Kubernetes Compute driver ran upstream's managed channel-egress
+> guard, which refused the Embedded gateway's direct public egress and failed the revision with
+> `ChannelPublicEgressPolicyConflict` / `DEPENDENCY_UNAVAILABLE` at `gateway_channel_network_policy`.
+> `enabledChannels()` now reports no managed routing for Embedded + `EMBEDDED_DIRECT_CHANNELS`
+> (`index.ts`), completing the exemption at the third enforcement layer (console create-gate and
+> `requireChannelTopology` are the first two). Upstream's managed egress is unchanged for Dedicated
+> channel Gateways. Strike 18. Verified end-to-end: an Embedded OpenClaw + Teams Agent deploys and a
+> Web Chat message round-trips (native automatic delivery).
 
 ### 2b. Enable Teams on the Agent — `occ` CLI fallback
 
