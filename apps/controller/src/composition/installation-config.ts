@@ -1,5 +1,7 @@
 import type { ChannelProviderDriver } from "../drivers/channel/routing.ts";
 import { SlackChannelDriver } from "../drivers/channel/slack.ts";
+// OAE: Microsoft Teams Channel Driver (RFC-0044 re-home of the deleted slack-proxy Teams allowance).
+import { TeamsChannelDriver } from "../drivers/channel/teams.ts";
 import { sandboxNamespaceLifecycleBinding } from "./namespace-lifecycle.ts";
 import { resolveModelCredentialPreset } from "./model-credential-presets.ts";
 import {
@@ -1777,6 +1779,14 @@ async function composeInstallationConfiguration(
           : `http://${channelHost}:${channelOptions.occListenerPort}`,
         { expectProxy: true, managedProxyHosts: channelHost === undefined ? [] : [channelHost] },
       ),
+    },
+    // OAE: Microsoft Teams. Declarative routing (Bot Framework destinations) only — the OCC
+    // "channel" selection driver stays Slack (production.ts). Embedded Teams runs over the
+    // gateway's own egress (EMBEDDED_DIRECT_CHANNELS); Dedicated Teams gets these destinations on
+    // its channel-egress allow-list. docs/oae/teams.md
+    {
+      provider: "msteams",
+      driver: new TeamsChannelDriver(),
     },
   ]);
   let computeDriver: ComputeDriver;

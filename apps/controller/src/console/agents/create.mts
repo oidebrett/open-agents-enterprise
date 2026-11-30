@@ -2818,12 +2818,15 @@ function renderAgentForm(
     }
     configuration.focus();
   }
-  function hasEnabledChannel(values: Record<string, unknown>) {
+  // OAE: channels an Embedded Agent may run with direct egress (no dedicated channel runtime).
+  // Mirrors EMBEDDED_DIRECT_CHANNELS in drivers/compute/kubernetes/configuration-rules.ts — keep in sync.
+  const EMBEDDED_DIRECT_CHANNELS: readonly string[] = ["msteams"];
+  function enabledChannelIds(values: Record<string, unknown>): string[] {
     const channels = values.channels;
     if (channels === null || typeof channels !== "object" || Array.isArray(channels)) {
-      return false;
+      return [];
     }
-    return ["slack", "msteams"].some((id) => {
+    return ["slack", "msteams"].filter((id) => {
       const config = responseFields(channels)[id];
       return (
         config !== null &&
@@ -2832,6 +2835,12 @@ function renderAgentForm(
         responseFields(config).enabled !== false
       );
     });
+  }
+  // OAE: Embedded execution is refused only when an enabled channel needs a dedicated channel runtime;
+  // every channel in EMBEDDED_DIRECT_CHANNELS (e.g. Microsoft Teams) runs on an Embedded gateway's own
+  // direct egress, matching the backend's requireChannelTopology. docs/oae/teams.md
+  function requiresDedicatedForChannels(values: Record<string, unknown>) {
+    return enabledChannelIds(values).some((id) => !EMBEDDED_DIRECT_CHANNELS.includes(id));
   }
   async function grantConfigurationSecretAccess(
     agent: Pick<Agent, "servicePrincipalId">,
@@ -2940,7 +2949,7 @@ function renderAgentForm(
       },
     });
     const modeWarning =
-      mode.value === "embedded" && hasEnabledChannel(values)
+      mode.value === "embedded" && requiresDedicatedForChannels(values)
         ? statusBlock(
             "danger",
             null,
@@ -4306,7 +4315,7 @@ function renderAgentForm(
         return;
       }
     }
-    if (mode.value === "embedded" && hasEnabledChannel(values)) {
+    if (mode.value === "embedded" && requiresDedicatedForChannels(values)) {
       feedback.textContent =
         "Channels require Dedicated execution. Select Dedicated under Runtime details or disable configured channels before creating the Agent.";
       return;

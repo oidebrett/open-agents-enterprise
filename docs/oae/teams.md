@@ -18,9 +18,15 @@ sideloaded Teams app package (not yet tested — see
 Why Embedded needs no proxy: OCE sends channel traffic through `runtime.channels` (an allowlisting
 CONNECT proxy, Slack hosts only) by setting `HTTPS_PROXY` on a Dedicated gateway. An Embedded
 gateway also makes the model calls and runs tools, so that would break them; it already has direct
-public egress for its model, which reaches Microsoft's hosts (verified). The Teams app password
-arrives as an Agent-only Secret binding next to the model key it already holds. Teams on a
-Dedicated Agent still needs OCE's channel runtime plus Microsoft hosts in the proxy (not done).
+public egress for its model, which reaches Microsoft's hosts (verified). So the Kubernetes Compute
+driver's `enabledChannels()` reports **no managed channel routing** for an Embedded Agent whose
+channels are all in `EMBEDDED_DIRECT_CHANNELS`: the driver then skips both upstream's RFC-0044
+channel-egress guard — which would otherwise refuse the Embedded runtime's direct public egress
+(`allow-agent-runtime`) with `ChannelPublicEgressPolicyConflict` / `DEPENDENCY_UNAVAILABLE` at
+`gateway_channel_network_policy` — and the per-Agent proxy binding and `HTTPS_PROXY` the gateway
+deployment would otherwise require. The Teams app password arrives as an Agent-only Secret binding
+next to the model key it already holds. Teams on a Dedicated Agent still needs OCE's channel runtime
+plus Microsoft hosts in the proxy (not done).
 
 ## Security of the public path
 
@@ -59,7 +65,7 @@ Dedicated Agents). Scroll the drawer past App ID / Tenant ID to reach **Teams ap
 - **Save**. On save the Agent's service principal is granted `operate` on the Secret, and
   `oae-edge sync` publishes the `/api/messages` route.
 
-> **Console fixes (ride the next controller image rebuild):** two console-only bugs were fixed on
+> **Console fixes (ride the next controller image rebuild):** three console-only bugs were fixed on
 > `oae` but only reach deploys after a multi-arch controller rebuild + re-pin in manidae:
 >
 > - A **duplicate "Enable Microsoft Teams" checkbox** in the drawer (the shared drawer already
@@ -67,9 +73,24 @@ Dedicated Agents). Scroll the drawer past App ID / Tenant ID to reach **Teams ap
 > - The drawer **save gate refused channels on Embedded Agents** ("Channels require Dedicated
 >   execution."), missing the `provider.embedded !== true` exemption the backend already applies
 >   (`EMBEDDED_DIRECT_CHANNELS = ["msteams"]`). Fixed in `shared-ui.mts`.
+> - The **create-form gate** refused the same ("Channels require Dedicated execution. Select Dedicated
+>   under Runtime details…") — a separate blanket check on the agent-creation form that did not honour
+>   `EMBEDDED_DIRECT_CHANNELS`. Harnesses that are Embedded-only (Claude Code, Claude Gateway) could not
+>   be Teams-enabled at all, since the form offers no Dedicated option for them. Fixed in `create.mts`
+>   (OAE `requiresDedicatedForChannels`, mirroring the backend list). Strike 18.
 >
-> Until the rebuilt image is deployed, an Embedded Agent cannot be Teams-enabled through the drawer
+> Until the rebuilt image is deployed, an Embedded Agent cannot be Teams-enabled through the console
 > — use the `occ` path below.
+
+> **Compute-driver fix (same controller rebuild):** even once a draft is saved, an Embedded Teams
+> Agent failed to **deploy** — the Kubernetes Compute driver ran upstream's managed channel-egress
+> guard, which refused the Embedded gateway's direct public egress and failed the revision with
+> `ChannelPublicEgressPolicyConflict` / `DEPENDENCY_UNAVAILABLE` at `gateway_channel_network_policy`.
+> `enabledChannels()` now reports no managed routing for Embedded + `EMBEDDED_DIRECT_CHANNELS`
+> (`index.ts`), completing the exemption at the third enforcement layer (console create-gate and
+> `requireChannelTopology` are the first two). Upstream's managed egress is unchanged for Dedicated
+> channel Gateways. Strike 18. Verified end-to-end: an Embedded OpenClaw + Teams Agent deploys and a
+> Web Chat message round-trips (native automatic delivery).
 
 ### 2b. Enable Teams on the Agent — `occ` CLI fallback
 
@@ -194,11 +215,28 @@ console-fixes note under [step 2](#2-enable-teams-on-the-agent--console).
 
 ## Dedicated Agents
 
-The Installation's channel runtime is on (`channels.managedSlackProxy: true` in the profile input),
-and the managed channel proxy (`apps/controller/src/slack-proxy.mjs`) also allows Microsoft's
-Bot Framework, Entra sign-in and Graph hosts (verified: those 200, other hosts 403). A Dedicated
-gateway reaches Microsoft through it (`HTTPS_PROXY`), as Slack does. Not yet proven end to end:
-needs a Dedicated (Codex) Agent, i.e. an OpenAI key.
+Since the big upstream sync, Dedicated channel egress goes through **RFC-0044 per-Agent Envoy
+channel egress**, not the old bundled `slack-proxy.mjs` (deleted upstream). OAE's
+`TeamsChannelDriver` (`apps/controller/src/drivers/channel/teams.ts`, provider `msteams`) declares
+the Microsoft Bot Framework / Entra / Graph destinations through the driver's `enableRouting()`
+contract; Compute programs a dedicated Envoy CONNECT listener for the Agent and sets `HTTPS_PROXY`
+on the gateway to it. The install must have channel egress available (manidae `dev` enables the
+Envoy `enableEnvoyPatchPolicy` extension and restarts Envoy Gateway, `3d2b85b1`; without it channel
+deploys fail `DEPENDENCY_UNAVAILABLE` at `gateway_channel_network_policy`).
+
+The bundled `@openclaw/msteams` plugin runs inside the gateway's Node process, so that process must
+**honor `HTTPS_PROXY`** or its Bot Framework JWT fetch and replies go direct and are dropped by the
+per-Agent egress NetworkPolicy. The OAE runtime image sets `NODE_USE_ENV_PROXY=1`
+(`deploy/oae/runtime-claude`) so Node's `http`/`https` and `fetch` route through the channel-egress
+proxy; it is inert where `HTTPS_PROXY` is unset (the Harness/agent Pod).
+
+This path applies to **Dedicated Claude Code** (and Codex). **OpenClaw** runs Teams on **Embedded**
+(direct egress, no proxy — above); Dedicated OpenClaw additionally needs an OpenShell Sandbox Driver
+in the install profile, which the manidae package does not select today. **Hermes** reaches
+Microsoft through its own direct-egress NetworkPolicy, not this proxy. See
+[teams-rehome-strike18.md](teams-rehome-strike18.md) for the full per-harness matrix, the reply
+delivery (`message_tool_only`) investigation, and the turnkey live-validation steps. Not yet proven
+end to end on a Dedicated Agent since the sync.
 
 ## Hermes
 
