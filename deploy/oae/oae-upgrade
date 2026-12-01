@@ -9,9 +9,14 @@
 #
 # apply checks out SHA in /opt/oce/src (fetched by URL), rebuilds the occ CLI, renders the installation
 # profile with the new images and runs helm upgrade (the same steps as the install), then updates the
-# edge and the host helpers (oae-edge, oae-claude-sync, oae-backup) from that checkout. Each apply is
-# recorded in /opt/oce/prod/upgrade-history.jsonl. The database is migrated forward by the new
-# controller: a rollback across a migration needs the database from before it (oae-backup).
+# edge and the host helpers (oae-edge, oae-claude-sync, oae-backup) from that checkout. Before helm it
+# also carries the install state across upstream schema changes an older install predates: it migrates
+# retired profile-input.json fields (managedSlackProxy, bootstrapPasswordClaimName; adds
+# channels.excludedCidrs), refreshes the occ-installation-startup Secret from the rendered
+# installation.yaml (the pre-upgrade Job validates that Secret, not the file), and ensures Envoy
+# Gateway's EnvoyPatchPolicy is enabled (RFC-0044 channel egress). Each apply is recorded in
+# /opt/oce/prod/upgrade-history.jsonl. The database is migrated forward by the new controller: a
+# rollback across a migration needs the database from before it (oae-backup).
 set -euo pipefail
 PROD=/opt/oce/prod
 SRC=/opt/oce/src
@@ -51,11 +56,49 @@ apply_version() {  # apply_version REF CONTROLLER RUNTIME EDGE
 
   # 2. The platform: the install's own steps with the new images.
   local P=$PROD
-  jq --arg c "$controller" --arg r "$runtime" '.controlPlane.controllerImage = $c | .runtime.image = $r' \
+  # Set the new images and migrate profile-input.json across the upstream schema changes an older
+  # install predates (the renderer rejects retired fields): drop the pre-RFC-0044 managed Slack proxy
+  # and the renamed bootstrap claim, and supply channels.excludedCidrs (the k3d pod/service CIDRs and
+  # the cloud metadata IP that per-Agent channel egress must refuse). Each clause is a no-op once the
+  # field is already current, so this is safe to re-run.
+  jq --arg c "$controller" --arg r "$runtime" '
+      .controlPlane.controllerImage = $c | .runtime.image = $r
+      | (if .controlPlane.bootstrapPasswordClaimName
+           then .controlPlane.bootstrapCredentialsSecretName =
+                  (.controlPlane.bootstrapCredentialsSecretName // "occ-bootstrap-credentials")
+                | del(.controlPlane.bootstrapPasswordClaimName)
+           else . end)
+      | del(.channels.managedSlackProxy)
+      | (if (.channels.excludedCidrs // null) == null
+           then .channels.excludedCidrs = ["10.42.0.0/16", "10.43.0.0/16", "169.254.169.254/32"]
+           else . end)' \
     $P/occ/profile-input.json > $P/occ/profile-input.next.json
   mv $P/occ/profile-input.next.json $P/occ/profile-input.json
-  (cd $SRC && node scripts/render-installation-profile.mjs --profile openclaw --input $P/occ/profile-input.json \
+  # The renderer moved .mjs -> .ts upstream; use whichever this checkout ships (Node >=22.6 strips types).
+  local render=scripts/render-installation-profile.ts
+  [ -f "$SRC/$render" ] || render=scripts/render-installation-profile.mjs
+  (cd $SRC && node "$render" --profile openclaw --input $P/occ/profile-input.json \
     --out-dir $P/occ) >/dev/null || { cat $P/occ/preflight.json; die "profile rendering failed"; }
+  # The Agent-initialization Job (helm pre-upgrade hook) reads the Installation from this Secret, not
+  # the rendered file, and the new controller's installation-check refuses a stale schema (e.g.
+  # "/runtime UNKNOWN_FIELD"). Refresh it from the freshly rendered installation.yaml before helm runs.
+  kubectl -n openclaw-system create secret generic occ-installation-startup \
+    --from-file=installation.yaml="$P/occ/installation.yaml" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  # RFC-0044 per-Agent channel egress needs Envoy Gateway's EnvoyPatchPolicy extension; without it a
+  # Dedicated channel Agent (e.g. Codex + Teams) fails DEPENDENCY_UNAVAILABLE at
+  # gateway_channel_network_policy. The install's scripts/setup-channel-egress enables it; ensure it
+  # here too for an install that predates that, idempotently (Embedded direct-egress Agents are unaffected).
+  if kubectl -n envoy-gateway-system get cm envoy-gateway-config >/dev/null 2>&1 \
+     && ! kubectl -n envoy-gateway-system get cm envoy-gateway-config -o jsonpath='{.data.envoy-gateway\.yaml}' \
+          | grep -q enableEnvoyPatchPolicy; then
+    kubectl -n envoy-gateway-system get cm envoy-gateway-config -o jsonpath='{.data.envoy-gateway\.yaml}' \
+      | sed 's/^extensionApis: {}$/extensionApis:\n  enableEnvoyPatchPolicy: true/' \
+      | kubectl -n envoy-gateway-system create cm envoy-gateway-config \
+          --from-file=envoy-gateway.yaml=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl -n envoy-gateway-system rollout restart deploy/envoy-gateway >/dev/null
+    kubectl -n envoy-gateway-system rollout status deploy/envoy-gateway --timeout=180s >/dev/null
+    log "enabled Envoy Gateway EnvoyPatchPolicy (RFC-0044 channel egress)"
+  fi
   (cd $SRC && helm upgrade oce deploy/helm/openclaw-enterprise --kube-context "$(kubectl config current-context)" \
     --namespace openclaw-system -f $P/occ/values.yaml -f $P/occ/site-values.yaml --wait --timeout 15m) >/dev/null
   log "platform upgraded (controller ${controller##*@sha256:} )"
