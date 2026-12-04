@@ -11,16 +11,27 @@
 // (`apps/controller/src/console/channels/msteams.mts`) enters the bot's App ID, Tenant ID and the
 // MSTEAMS_APP_PASSWORD Secret binding by hand; there is no Microsoft directory picker, so this
 // driver declares no `validateCredentials` (Teams readiness is operator-managed, next to the model
-// key) and its `lookupDirectory` is never selected — the OCC single "channel" selection driver
-// stays Slack. The appPassword Secret binding is still enforced generically by
+// key) and its `lookupDirectory` answers `unavailable`. It is a bundled `drivers.channel`
+// selection (`msteams-channel`, drivers/channel/index.ts), so OCC's deploy admission, which refuses
+// a channel with no installed Driver, admits Teams Agents. The appPassword Secret binding is still enforced generically by
 // `requireChannelSecretBindings` (CHANNEL_SECRET_INPUTS.msteams). docs/oae/teams.md
 import type {
   ChannelDirectoryLookupInput,
   ChannelDirectoryResult,
   ChannelDriver,
+  ErrorDetail,
+  JSONSchema,
   NetworkDestinationRule,
 } from "@openclaw-enterprise/contracts";
 import { ChannelDirectoryError } from "@openclaw-enterprise/occ";
+import { deepFreeze } from "@openclaw-enterprise/utils";
+
+// Closed and empty, like Slack's: Teams has no settings and no directory lookup fields yet.
+const EMPTY_SCHEMA: JSONSchema = deepFreeze({
+  type: "object",
+  additionalProperties: false,
+  properties: {},
+});
 
 // The hosts the deleted slack-proxy.mjs patch (fork commit e195013b) admitted for Microsoft Teams,
 // expressed as the Channel Driver contract's DNS destination rules (no wildcards): Bot Framework's
@@ -43,6 +54,18 @@ export class TeamsChannelDriver implements ChannelDriver {
   readonly id = "msteams-channel";
   readonly implementation = "oae/msteams-channel";
 
+  /** `drivers.channel[].configuration` for `msteams-channel` has no settings. */
+  static readonly configurationSchema: JSONSchema = EMPTY_SCHEMA;
+
+  static validateConfiguration(): readonly ErrorDetail[] {
+    return [];
+  }
+
+  /** No Teams directory lookup is wired, so `context` accepts no fields. */
+  directoryContextSchema(): JSONSchema {
+    return EMPTY_SCHEMA;
+  }
+
   enableRouting(): readonly NetworkDestinationRule[] {
     return [
       ...EXACT_HOSTS.map((name): NetworkDestinationRule => ({
@@ -57,8 +80,8 @@ export class TeamsChannelDriver implements ChannelDriver {
   }
 
   // Teams has no runtime directory service wired into OAE: the console editor takes Microsoft Entra
-  // user object IDs by hand. The OCC "channel" selection driver stays Slack, so this is never
-  // selected; the contract requires the method to exist.
+  // user object IDs by hand, so a lookup naming `msteams` gets `unavailable`; the contract requires
+  // the method to exist.
   async lookupDirectory(_input: ChannelDirectoryLookupInput): Promise<ChannelDirectoryResult> {
     throw new ChannelDirectoryError("unavailable");
   }
