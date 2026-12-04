@@ -1,7 +1,7 @@
 # OAE runtime image: OCE's published Agent runtime plus a pinned Claude Code, for OpenClaw's
 # `claude-cli` agent runtime (model-scoped agentRuntime.id "claude-cli"; docs/oae/claude-harness.md).
 # Nothing else changes: same OpenClaw build, user, entrypoint and layout as the base.
-ARG OCE_RUNTIME_IMAGE=ghcr.io/openclaw/openclaw-enterprise-runtime@sha256:6d0af87f6b2b803975cba47305bf69cd59aef69427290f0490da31f488855cb9
+ARG OCE_RUNTIME_IMAGE=ghcr.io/openclaw/openclaw-enterprise-runtime@sha256:45d1dae3f6f5fe67bc2733187e709d76a2a0ff08f44e9f744c9a3e20fd952e9f
 FROM ${OCE_RUNTIME_IMAGE}
 
 # Pinned; released 2026-10-27. Bump deliberately, never "latest".
@@ -19,11 +19,11 @@ RUN rm -f /usr/local/bin/claude && install -m 0755 /tmp/oae-claude/claude-wrappe
     && rm -rf /tmp/oae-claude \
     && claude --version
 # Microsoft Teams channel plugin, bundled beside OCE's Slack (OCE's image ships only Slack), so the
-# gateway discovers it as a stock extension. Pinned to the image's OpenClaw (2026.10.8) and checked
+# gateway discovers it as a stock extension. Pinned to the image's OpenClaw (2026.11.10, upstream 0927203c08) and checked
 # against npm's integrity; its development-only workspace entries are dropped before the install.
 # docs/oae/teams.md
-ARG MSTEAMS_VERSION=2026.10.8
-ARG MSTEAMS_INTEGRITY=sha512-Wa7Odaqy7u7ecC8rJDLamXh4qccKmjZuBZNKBmbThlbm9Bw7Sc0nrKOkYrZ5vfM4eL99sFtmst4SNIOzMxNeGQ==
+ARG MSTEAMS_VERSION=2026.11.10
+ARG MSTEAMS_INTEGRITY=sha512-RCXgc597n7kU/czamKgAq+93zdZ0V2YA1oQM4k6ttnU6t/gMaUWhhnlueng7AuyoycEESSKWjPqo8zWAh6A70A==
 RUN set -e; mkdir -p /tmp/msteams && cd /tmp/msteams \
     && npm pack "@openclaw/msteams@${MSTEAMS_VERSION}" --silent >/dev/null \
     && test "sha512-$(openssl dgst -sha512 -binary "openclaw-msteams-${MSTEAMS_VERSION}.tgz" | base64 -w0)" = "${MSTEAMS_INTEGRITY}" \
