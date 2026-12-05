@@ -7,7 +7,8 @@
 #   oae-upgrade apply --ref SHA --controller IMAGE@sha256:… --edge IMAGE@sha256:… [--runtime IMAGE@sha256:…]
 #   oae-upgrade rollback        back to the version before the last apply
 #
-# apply checks out SHA in /opt/oce/src (fetched by URL), rebuilds the occ CLI, renders the installation
+# apply checks out SHA in /opt/oce/src (fetched by URL), first replaces this script with that
+# checkout's copy and re-runs it if they differ, rebuilds the occ CLI, renders the installation
 # profile with the new images and runs helm upgrade (the same steps as the install), then updates the
 # edge and the host helpers (oae-edge, oae-claude-sync, oae-backup) from that checkout. Before helm it
 # also carries the install state across upstream schema changes an older install predates: it migrates
@@ -41,16 +42,27 @@ cmd_status() {
   kubectl -n openclaw-system get deploy -o custom-columns=NAME:.metadata.name,READY:.status.readyReplicas --no-headers
 }
 
-apply_version() {  # apply_version REF CONTROLLER RUNTIME EDGE
-  local ref=$1 controller=$2 runtime=$3 edge=$4 host
+apply_version() {  # apply_version MODE REF CONTROLLER RUNTIME EDGE   (MODE: apply | rollback)
+  local mode=$1 ref=$2 controller=$3 runtime=$4 edge=$5 host
   . /opt/oce/env.sh
   host=$(jq -r .controlPlane.authBaseUrl $PROD/occ/profile-input.json); host=${host#https://}
-  local from; from=$(current)
+  local from; from=${OAE_UPGRADE_FROM:-$(current)}
 
   # 1. The checkout and its CLI.
   [ -z "$(git -C $SRC status --porcelain --untracked-files=no)" ] || die "$SRC has local changes"
   git -C $SRC fetch -q "$REPO" "$ref" 2>/dev/null || git -C $SRC fetch -q "$REPO"
   git -C $SRC checkout -q --detach "$ref"
+  # An upgrade must run the oae-upgrade of the commit it moves to: an older copy misses the state
+  # migrations that commit needs (an installed Nov-30 copy skipped the Secret refresh below, so the
+  # API/worker kept the old runtime image). Install the checkout's copy and re-run it once. A
+  # rollback keeps the running copy, since the older commit's script lacks the newer fixes.
+  if [ "$mode" = apply ] && [ -z "${OAE_UPGRADE_REEXEC:-}" ] \
+     && ! cmp -s "$(readlink -f "$0")" $SRC/deploy/oae/oae-upgrade; then
+    install -m 755 $SRC/deploy/oae/oae-upgrade /usr/local/bin/oae-upgrade
+    log "updated /usr/local/bin/oae-upgrade from the checkout; re-running it"
+    exec env OAE_UPGRADE_REEXEC=1 OAE_UPGRADE_FROM="$from" /usr/local/bin/oae-upgrade apply \
+      --ref "$ref" --controller "$controller" --runtime "$runtime" --edge "$edge"
+  fi
   (cd $SRC && go build -trimpath -o bin/occ ./cmd/occ)
   log "checkout $(git -C $SRC rev-parse --short HEAD)"
 
@@ -82,6 +94,15 @@ apply_version() {  # apply_version REF CONTROLLER RUNTIME EDGE
   # The Agent-initialization Job (helm pre-upgrade hook) reads the Installation from this Secret, not
   # the rendered file, and the new controller's installation-check refuses a stale schema (e.g.
   # "/runtime UNKNOWN_FIELD"). Refresh it from the freshly rendered installation.yaml before helm runs.
+  # The API/worker read the Secret only at startup. Helm restarts them when the rendered
+  # installation's checksum annotation changes; when an earlier apply already set that checksum
+  # without refreshing the Secret, helm sees nothing to roll, so restart them after helm instead.
+  local secret_changed="" checksum_current=""
+  [ "$(kubectl -n openclaw-system get secret occ-installation-startup -o jsonpath='{.data.installation\.yaml}' 2>/dev/null)" \
+    = "$(base64 -w0 "$P/occ/installation.yaml")" ] || secret_changed=1
+  [ "$(kubectl -n openclaw-system get deploy openclaw-enterprise-api \
+        -o jsonpath='{.spec.template.metadata.annotations.openclaw\.dev/installation-checksum}' 2>/dev/null)" \
+    = "$(sha256sum "$P/occ/installation.yaml" | cut -d' ' -f1)" ] && checksum_current=1
   kubectl -n openclaw-system create secret generic occ-installation-startup \
     --from-file=installation.yaml="$P/occ/installation.yaml" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   # RFC-0044 per-Agent channel egress needs Envoy Gateway's EnvoyPatchPolicy extension; without it a
@@ -101,6 +122,12 @@ apply_version() {  # apply_version REF CONTROLLER RUNTIME EDGE
   fi
   (cd $SRC && helm upgrade oce deploy/helm/openclaw-enterprise --kube-context "$(kubectl config current-context)" \
     --namespace openclaw-system -f $P/occ/values.yaml -f $P/occ/site-values.yaml --wait --timeout 15m) >/dev/null
+  if [ -n "$secret_changed" ] && [ -n "$checksum_current" ]; then
+    kubectl -n openclaw-system rollout restart deploy/openclaw-enterprise-api deploy/openclaw-enterprise-worker >/dev/null
+    kubectl -n openclaw-system rollout status deploy/openclaw-enterprise-api --timeout=300s >/dev/null
+    kubectl -n openclaw-system rollout status deploy/openclaw-enterprise-worker --timeout=300s >/dev/null
+    log "restarted API/worker onto the refreshed installation Secret"
+  fi
   log "platform upgraded (controller ${controller##*@sha256:} )"
 
   # 3. The edge and the host helpers, from the same checkout.
@@ -135,7 +162,7 @@ cmd_apply() {
   need_digest "$controller" --controller; need_digest "$edge" --edge
   [ -n "$runtime" ] || runtime=$(jq -r .runtime.image $PROD/occ/profile-input.json)
   need_digest "$runtime" --runtime
-  apply_version "$ref" "$controller" "$runtime" "$edge"
+  apply_version apply "$ref" "$controller" "$runtime" "$edge"
 }
 
 cmd_rollback() {
@@ -143,7 +170,7 @@ cmd_rollback() {
   [ -s $HISTORY ] || die "no apply recorded"
   local prev; prev=$(tail -1 $HISTORY | jq -c .from)
   log "rolling back to $(jq -r '.ref[0:8]' <<<"$prev")"
-  apply_version "$(jq -r .ref <<<"$prev")" "$(jq -r .controller <<<"$prev")" "$(jq -r .runtime <<<"$prev")" "$(jq -r .edge <<<"$prev")"
+  apply_version rollback "$(jq -r .ref <<<"$prev")" "$(jq -r .controller <<<"$prev")" "$(jq -r .runtime <<<"$prev")" "$(jq -r .edge <<<"$prev")"
 }
 
 case "${1:-}" in

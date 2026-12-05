@@ -28,6 +28,12 @@
 #                      default controller,runtime. "runtime" implies its runtime-base.
 #     --hermes         shorthand to add hermes to the build set
 #     --tag TAG        extra mutable tag alongside sha-<commit> (e.g. latest)
+#     --base-image REF use REF as the runtime base instead of building runtime-base from source;
+#                      "published" = runtime-claude/Dockerfile's pinned OCE_RUNTIME_IMAGE (upstream's
+#                      published runtime). Allowed only when this checkout's deploy/runtime is
+#                      identical to the commit in REF's org.opencontainers.image.revision label, so
+#                      the image is what a from-source build would give. Minutes instead of the
+#                      from-source OpenClaw compile (which overruns CI's timeout under arm64 emulation).
 #     -h|--help
 set -euo pipefail
 
@@ -42,6 +48,7 @@ dry_run=0
 hermes=0
 extra_tag=""
 only=""
+base_image=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,6 +59,7 @@ while [ $# -gt 0 ]; do
     --only) only=",$2,"; shift 2 ;;
     --hermes) hermes=1; shift ;;
     --tag) extra_tag="$2"; shift 2 ;;
+    --base-image) base_image="$2"; shift 2 ;;
     -h|--help) awk 'NR>1 && /^[^#]/{exit} NR>1{sub(/^# ?/,"");print}' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -79,7 +87,8 @@ want() {
   esac
 }
 # build the from-source base when either the full runtime or the base alone is wanted
-want_base() { want runtime || want runtime-base; }
+# (not when --base-image supplies it).
+want_base() { [ -z "$base_image" ] && { want runtime || want runtime-base; }; }
 
 command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
 docker buildx version >/dev/null || { echo "docker buildx is required" >&2; exit 1; }
@@ -187,6 +196,29 @@ fi
 #    the OAE runtime on top of it. On --push the base is published by its own name so the layer can
 #    reference it by digest; locally it is --loaded and referenced by tag.
 base_ref="${registry}-runtime-base:sha-${short}"
+base_arg=(--build-arg "OCE_RUNTIME_IMAGE=$base_ref")
+if [ -n "$base_image" ] && want runtime; then
+  if [ "$base_image" = published ]; then
+    base_ref="$(sed -n 's/^ARG OCE_RUNTIME_IMAGE=//p' deploy/oae/runtime-claude/Dockerfile)"
+    base_arg=()
+  else
+    base_ref="$base_image"
+    base_arg=(--build-arg "OCE_RUNTIME_IMAGE=$base_ref")
+  fi
+  [[ "$base_ref" =~ ^[^[:space:]]+@sha256:[a-fA-F0-9]{64}$ ]] \
+    || { echo "runtime base is not pinned by digest: $base_ref" >&2; exit 1; }
+  # The base must be what this checkout would build: deploy/runtime unchanged since its commit.
+  base_rev="$(docker buildx imagetools inspect "$base_ref" --format '{{json .Image}}' \
+    | jq -r 'if has("linux/amd64") then .["linux/amd64"] else . end
+             | .config.Labels["org.opencontainers.image.revision"] // empty')"
+  [ -n "$base_rev" ] || { echo "runtime base has no revision label: $base_ref" >&2; exit 1; }
+  git cat-file -e "${base_rev}^{commit}" 2>/dev/null \
+    || { echo "runtime base commit $base_rev is not in this checkout's history (fetch full history)" >&2; exit 1; }
+  git diff --quiet "$base_rev" HEAD -- deploy/runtime \
+    || { echo "deploy/runtime differs from the base's commit ${base_rev:0:10}; build runtime-base from source" >&2; exit 1; }
+  echo "runtime base: $base_ref (commit ${base_rev:0:10}; deploy/runtime unchanged)"
+  base_available=1
+fi
 if want_base; then
   echo "==> runtime-base"
   # shellcheck disable=SC2046
@@ -218,7 +250,7 @@ if want runtime; then
     docker buildx build \
       "${platform_args[@]}" \
       -f deploy/oae/runtime-claude/Dockerfile \
-      --build-arg "OCE_RUNTIME_IMAGE=$base_ref" \
+      ${base_arg[@]+"${base_arg[@]}"} \
       "${common_labels[@]}" \
       $(tags_for runtime) \
       "${output_args[@]}" \
