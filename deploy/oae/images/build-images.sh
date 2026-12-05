@@ -156,11 +156,11 @@ if [ "$push" = 1 ]; then
 elif [ "$dry_run" = 1 ]; then
   output_args=() # build, keep nothing
   base_available=0
-  echo "dry run: images built and discarded; runtime (Claude) layer skipped"
+  echo "dry run: images built and discarded$([ -z "$base_image" ] && echo "; runtime (Claude) layer skipped")"
 elif [[ "$platform" == *,* ]]; then
   output_args=() # multi-arch cannot --load: build, keep nothing
   base_available=0
-  echo "multi-arch without --push: dry run (images built and discarded; runtime layer skipped)"
+  echo "multi-arch without --push: dry run (images built and discarded$([ -z "$base_image" ] && echo "; runtime layer skipped"))"
 else
   output_args=(--load)
 fi
