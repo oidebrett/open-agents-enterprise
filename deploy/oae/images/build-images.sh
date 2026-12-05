@@ -181,14 +181,14 @@ if want controller; then
   echo "==> controller"
   # shellcheck disable=SC2046
   docker buildx build \
-    "${platform_args[@]}" \
+    ${platform_args[@]+"${platform_args[@]}"} \
     -f Dockerfile --target runtime \
     --build-arg "NODE_BASE_IMAGE=$node_base_image" \
     --build-arg "OCC_BUILD_REVISION=$commit" \
     --build-arg "SOURCE_DATE_EPOCH=$source_date_epoch" \
     "${common_labels[@]}" \
     $(tags_for controller) \
-    "${output_args[@]}" \
+    ${output_args[@]+"${output_args[@]}"} \
     .
 fi
 
@@ -223,7 +223,7 @@ if want_base; then
   echo "==> runtime-base"
   # shellcheck disable=SC2046
   docker buildx build \
-    "${platform_args[@]}" \
+    ${platform_args[@]+"${platform_args[@]}"} \
     -f deploy/runtime/Dockerfile \
     --build-arg "NODE_BASE_IMAGE=$node_base_image" \
     --build-arg "${openclaw_args[0]}" \
@@ -233,7 +233,7 @@ if want_base; then
     --build-arg "SOURCE_DATE_EPOCH=$source_date_epoch" \
     "${common_labels[@]}" \
     -t "$base_ref" \
-    "${output_args[@]}" \
+    ${output_args[@]+"${output_args[@]}"} \
     .
 fi
 
@@ -248,12 +248,12 @@ if want runtime; then
     # the repo root (unlike the controller and runtime-base builds).
     # shellcheck disable=SC2046
     docker buildx build \
-      "${platform_args[@]}" \
+      ${platform_args[@]+"${platform_args[@]}"} \
       -f deploy/oae/runtime-claude/Dockerfile \
       ${base_arg[@]+"${base_arg[@]}"} \
       "${common_labels[@]}" \
       $(tags_for runtime) \
-      "${output_args[@]}" \
+      ${output_args[@]+"${output_args[@]}"} \
       deploy/oae/runtime-claude
   else
     echo "==> runtime (claude harness): SKIPPED (multi-arch dry run; needs --push or single --platform)"
@@ -265,11 +265,11 @@ if want hermes; then
   echo "==> runtime-hermes"
   # shellcheck disable=SC2046
   docker buildx build \
-    "${platform_args[@]}" \
+    ${platform_args[@]+"${platform_args[@]}"} \
     -f deploy/oae/runtime-hermes/Dockerfile \
     "${common_labels[@]}" \
     $(tags_for runtime-hermes) \
-    "${output_args[@]}" \
+    ${output_args[@]+"${output_args[@]}"} \
     deploy/oae/runtime-hermes
 fi
 
