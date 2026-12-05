@@ -1,7 +1,7 @@
 # OAE runtime image: OCE's published Agent runtime plus a pinned Claude Code, for OpenClaw's
 # `claude-cli` agent runtime (model-scoped agentRuntime.id "claude-cli"; docs/oae/claude-harness.md).
 # Nothing else changes: same OpenClaw build, user, entrypoint and layout as the base.
-ARG OCE_RUNTIME_IMAGE=ghcr.io/openclaw/openclaw-enterprise-runtime@sha256:6d0af87f6b2b803975cba47305bf69cd59aef69427290f0490da31f488855cb9
+ARG OCE_RUNTIME_IMAGE=ghcr.io/openclaw/openclaw-enterprise-runtime@sha256:45d1dae3f6f5fe67bc2733187e709d76a2a0ff08f44e9f744c9a3e20fd952e9f
 FROM ${OCE_RUNTIME_IMAGE}
 
 # Pinned; released 2026-10-27. Bump deliberately, never "latest".
@@ -19,11 +19,13 @@ RUN rm -f /usr/local/bin/claude && install -m 0755 /tmp/oae-claude/claude-wrappe
     && rm -rf /tmp/oae-claude \
     && claude --version
 # Microsoft Teams channel plugin, bundled beside OCE's Slack (OCE's image ships only Slack), so the
-# gateway discovers it as a stock extension. Pinned to the image's OpenClaw (2026.10.8) and checked
+# gateway discovers it as a stock extension. Pinned to the newest release whose plugin-SDK imports the image's OpenClaw exports
+# (2026.11.9 for OpenClaw 67f2936, upstream 0927203c08: npm 2026.11.10 imports
+# ./plugin-sdk/agent-control-runtime, which that build lacks, so the channel exits at start) and checked
 # against npm's integrity; its development-only workspace entries are dropped before the install.
 # docs/oae/teams.md
-ARG MSTEAMS_VERSION=2026.10.8
-ARG MSTEAMS_INTEGRITY=sha512-Wa7Odaqy7u7ecC8rJDLamXh4qccKmjZuBZNKBmbThlbm9Bw7Sc0nrKOkYrZ5vfM4eL99sFtmst4SNIOzMxNeGQ==
+ARG MSTEAMS_VERSION=2026.11.9
+ARG MSTEAMS_INTEGRITY=sha512-5ueYTR/E/QCVz1oGZPU78vCMVFZo39wpL/I9LxktMkPLJnHJomcE8onEBoRvAvciG7Ty6/Zucz+w20p9sv3Qog==
 RUN set -e; mkdir -p /tmp/msteams && cd /tmp/msteams \
     && npm pack "@openclaw/msteams@${MSTEAMS_VERSION}" --silent >/dev/null \
     && test "sha512-$(openssl dgst -sha512 -binary "openclaw-msteams-${MSTEAMS_VERSION}.tgz" | base64 -w0)" = "${MSTEAMS_INTEGRITY}" \
@@ -35,6 +37,14 @@ RUN set -e; mkdir -p /tmp/msteams && cd /tmp/msteams \
     && rm -rf /tmp/msteams
 USER node
 RUN HOME=/tmp/probe openclaw plugins inspect msteams >/dev/null && rm -rf /tmp/probe
+# `plugins inspect` passes even when the channel cannot start: also require every plugin-SDK subpath
+# the plugin imports to be exported by this OpenClaw.
+RUN node -e 'const fs=require("fs"),path=require("path");const root="/app/node_modules/openclaw";\
+const ex=new Set(Object.keys(require(root+"/package.json").exports));const need=new Set();\
+(function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=path.join(d,e.name);\
+if(e.isDirectory())walk(f);else if(/\.(c|m)?js$/.test(e.name))for(const m of fs.readFileSync(f,"utf8")\
+.matchAll(/openclaw\/(plugin-sdk\/[a-z0-9-]+)/g))need.add("./"+m[1]);}})(root+"/dist/extensions/msteams/dist");\
+const miss=[...need].filter(k=>!ex.has(k));if(miss.length){console.error("msteams needs unexported "+miss);process.exit(1)}'
 
 # No self-update in an immutable image; no telemetry, error reporting or other non-essential
 # traffic (the Agent's egress allows the Anthropic API only).

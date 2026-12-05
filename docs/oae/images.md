@@ -47,11 +47,24 @@ It refuses a dirty tree (the `sha-<commit>` tag and image labels must name a rea
 multi-arch build without `--push` is a dry run (built and discarded); the dependent `runtime` layer
 is only built when `runtime-base` is materialised (a push, or a single-arch `--load`).
 
+### Published runtime base (`--base-image published`)
+
+When the sync target is a commit upstream has published images for, the from-source `runtime-base`
+is the same OpenClaw build upstream already ships. `--base-image published` skips it and layers the
+OAE runtime on the runtime pinned in `runtime-claude/Dockerfile` (`OCE_RUNTIME_IMAGE`); `--base-image
+IMAGE@sha256:…` names another. The script refuses unless the base is pinned by digest, its
+`org.opencontainers.image.revision` commit is in this checkout's history, and `deploy/runtime` is
+unchanged since that commit, so the result matches a from-source build. It takes minutes; the
+from-source build overruns the CI job's 90 minutes under arm64 emulation (2026-12-04, sync to
+0927203c08). Use from-source (`runtime_base: source`) when `oae` sits past the newest published
+upstream image or changes `deploy/runtime`.
+
 ### CI
 
 [`.github/workflows/oae-images.yml`](../../.github/workflows/oae-images.yml) — **OAE-owned**, not one
 of upstream's dormant workflows (OAE.md "GitHub Actions"). `workflow_dispatch` only; it never fires
-on push. Inputs: `ref` (default `oae`), `push` (off = dry run), `mutable_tag`, `hermes`. Publishing
+on push. Inputs: `ref` (default `oae`), `push` (off = dry run), `mutable_tag`, `runtime_base`
+(`published`, the default, or `source`; see above), `hermes`. Publishing
 pushes to GHCR using the built-in `GITHUB_TOKEN` (the job declares `packages: write`) — **no repo
 secrets**. The old `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` secrets are no longer used and can be
 deleted.

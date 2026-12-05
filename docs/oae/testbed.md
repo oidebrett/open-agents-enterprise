@@ -33,7 +33,9 @@ sudo oae-upgrade apply --ref <full sha> --controller docker.io/oideibrett/open-a
 sudo oae-upgrade rollback
 ```
 
-`oae-upgrade` (deploy/oae) keeps the data. A candidate that changes the database (new migrations)
+`oae-upgrade` (deploy/oae) keeps the data. `apply` installs the checkout's own `oae-upgrade` over
+`/usr/local/bin/oae-upgrade` and re-runs it when they differ, so a box never upgrades with an older
+copy that misses a state migration (`rollback` keeps the running copy). A candidate that changes the database (new migrations)
 cannot be rolled back by images alone: export the database first (`oae-backup stage --out
 /root/pre-upgrade` with a throwaway key) or reinstall.
 

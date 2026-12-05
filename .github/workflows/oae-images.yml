@@ -22,6 +22,15 @@ on:
         required: false
         default: ""
         type: string
+      runtime_base:
+        description: >-
+          Runtime base. published = layer on upstream's published runtime pinned in
+          runtime-claude/Dockerfile (minutes; refused unless deploy/runtime matches that image's
+          commit). source = compile OpenClaw (overruns the timeout under arm64 emulation).
+        required: false
+        default: published
+        type: choice
+        options: [published, source]
       hermes:
         description: Also build the OAE Hermes image
         required: false
@@ -48,6 +57,8 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          # Full history: a published runtime base is checked against its upstream commit.
+          fetch-depth: 0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -86,5 +97,6 @@ jobs:
         run: |
           deploy/oae/images/build-images.sh \
             ${{ inputs.push && '--platform linux/amd64,linux/arm64 --push' || '--platform linux/amd64 --dry-run --only controller,runtime' }} \
+            ${{ inputs.runtime_base == 'published' && '--base-image published' || '' }} \
             ${{ inputs.hermes && '--hermes' || '' }} \
             ${{ inputs.mutable_tag != '' && format('--tag {0}', inputs.mutable_tag) || '' }}
