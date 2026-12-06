@@ -34,7 +34,9 @@ Two kinds of sign-in:
    - **User**: chat with the Agent in its web UI and connect their own apps.
    - **Operator**: also change and redeploy the Agent, and approve devices in its UI.
 4. Access takes effect within about a minute (the edge syncs every minute). An Operator grant
-   redeploys the Agent once so its gateway admits them.
+   redeploys the Agent once so its gateway admits them. A page of the Agent's UI that was already
+   open keeps its old access until it reconnects: once the redeploy has finished, reload it (the
+   Devices page otherwise still says "this browser needs approval to change them").
 5. Send them `https://auth.agents.<console host>/apps`. After signing in they see their Agents
    with links to each web UI.
 
@@ -84,8 +86,11 @@ Then **Deploy**. Every deploy is a new immutable version; the Agent page shows i
 - Each person can see and **Disconnect** their apps at `/apps`. Removing their access stops their
   apps too.
 
-Operators approve extra device requests (for example a phone asking to act as a node) in the
-Agent's own UI, **Devices** page.
+Operators approve extra device requests (for example a phone asking to act as a node, shown as
+**Approval needed**) in the Agent's own UI, **Settings → Devices**. A User sees the requests but
+cannot approve them; after making someone an Operator, wait for the Agent's redeploy and reload its
+page before they approve. The phone keeps working for chat meanwhile; only its device features
+(camera, location, notifications, …) wait for the approval.
 
 ## 5. Channels: Microsoft Teams
 

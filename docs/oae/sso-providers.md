@@ -22,12 +22,19 @@ provider. Throughout, `<host>` is the console host (`<server name>.<managed doma
 2. Sign in, and choose realm **`oae`** from the realm list at the top left. Never change realm
    `master`.
 
-Each provider below has two halves: register OAE with the provider, then add the provider in
-Keycloak. The **alias** you choose in Keycloak is part of the redirect URI, so decide it first:
+Each provider below has two halves: register OAE with the provider, and add the provider in
+Keycloak. The provider needs OAE's **redirect URI**, which has this form:
 
 ```
 https://keycloak.<host>/realms/oae/broker/<alias>/endpoint
 ```
+
+**Copy it from Keycloak rather than typing it.** Start adding the provider in Keycloak first (the
+_Add_ form for the provider type), fill in the **alias**, and copy the read-only **Redirect URI**
+field at the top of that form into the provider's app registration; then finish both halves. The
+managed domain differs between appliances (for example `nemoclaw.dpdns.org` and
+`nemoclaw2.dpdns.org`), so a URI built by hand from an older appliance's address is the most common
+cause of a failed first sign-in.
 
 ## Microsoft Entra ID (Microsoft 365, Azure)
 
@@ -36,7 +43,8 @@ https://keycloak.<host>/realms/oae/broker/<alias>/endpoint
 1. _App registrations → New registration_.
    - Name: for example `OAE (<server name>)`.
    - Supported account types: **Accounts in this organizational directory only** (single tenant).
-   - Redirect URI: **Web**, `https://keycloak.<host>/realms/oae/broker/entra/endpoint`.
+   - Redirect URI: **Web**, the Redirect URI copied from Keycloak (alias `entra`):
+     `https://keycloak.<host>/realms/oae/broker/entra/endpoint`.
 2. On the app's _Overview_, note the **Application (client) ID** and the **Directory (tenant) ID**.
 3. _Certificates & secrets → New client secret_; note its **Value** right away (shown once; not the
    Secret ID). Note its expiry date: sign-in stops when it expires.
@@ -72,7 +80,8 @@ _Authentication → Web_.
    app name `OAE`, your support email. No extra scopes are needed.
 2. _APIs & Services → Credentials → Create credentials → OAuth client ID_:
    - Application type: **Web application**.
-   - Authorized redirect URI: `https://keycloak.<host>/realms/oae/broker/google/endpoint`.
+   - Authorized redirect URI: the Redirect URI copied from Keycloak (alias `google`):
+     `https://keycloak.<host>/realms/oae/broker/google/endpoint`.
 3. Note the **Client ID** and **Client secret**.
 
 **In Keycloak**, realm `oae`:
@@ -131,7 +140,9 @@ SAML providers work too: _Identity providers → SAML v2.0_, with the same alias
 
 - **Sign-in returns to the login page with an error**: the message names the cause. A redirect URI
   mismatch at the provider (`AADSTS50011`, Google `redirect_uri_mismatch`) means the alias or host in
-  the registered URI differs from Keycloak's.
+  the registered URI differs from Keycloak's: the error quotes the URI Keycloak sent, so register
+  exactly that one (check the managed domain, for example `nemoclaw2` versus `nemoclaw`). Entra can
+  take a minute to apply a changed URI.
 - **The provider's page says the account is not allowed** (`AADSTS50105`, Google "org_internal"): the
   person is not assigned to the app, or is outside the Workspace.
 - **Signed in automatically without being asked**: the provider remembered the person. Set _Prompt_
