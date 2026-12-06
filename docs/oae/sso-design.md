@@ -101,23 +101,22 @@ irreducibly manual, because it needs an app registration in **their** tenant:
    `https://keycloak.<host>/realms/<realm>/broker/<alias>/endpoint` (already pre-created) and returns
    a client ID and secret.
 2. An admin adds the Identity Provider in the bundled Keycloak's admin console (alias e.g. `entra`
-   or `google`), pastes the ID and secret, and optionally sets it as the default browser flow so
-   everyone goes straight to the company login.
+   or `google`) and pastes the ID and secret. The login theme then sends everyone straight to the
+   company login when it is the only one.
 
-Full steps for Entra ID and Google are in
-[`central-sso/README.md` § 5](../../deploy/oae/central-sso/README.md). For **Entra ID** the managed
-appliance automates step 2: the deploy form takes the tenant ID, client ID and secret, and
-`oae-keycloak-bundle` creates the `entra` provider (Microsoft's account chooser on), an email mapper
-from `preferred_username`, and a copy of the browser flow that goes straight to Microsoft, bound to
-`oae-console` and `oae-edge` only. Every appliance also gets the login theme `oae`, which skips
-Keycloak's page when one company login is the only way in.
+Full steps for Entra ID, Google and generic OIDC are in
+[`sso-providers.md`](sso-providers.md). This stays a manual step by choice (2026-12-06): any provider
+works the same way, and a customer can add or change one at any time, which deploy-form fields could
+not offer (an upgrade does not re-run the bundle). Every appliance gets the login theme `oae`, which
+skips Keycloak's page whenever exactly one company login is offered, so after that one step people
+go straight to their company login everywhere.
 
-Why two mechanisms (found live, 2026-12-06): the Claude Gateway's device page sends
-`form-action 'self' https://keycloak.<host>`, and browsers apply `form-action` to the whole redirect
-chain after a form submit. A server-side redirect from Keycloak on to `login.microsoftonline.com`
-(the Identity Provider Redirector, or a `kc_idp_hint`) is therefore dropped silently and _Continue_
-does nothing. The redirector is safe only for clients whose sign-in starts with a link (console,
-edge); the theme's script is a fresh browser navigation, which `form-action` does not govern.
+Why a theme and not Keycloak's Identity Provider Redirector (found live, 2026-12-06): the Claude
+Gateway's device page sends `form-action 'self' https://keycloak.<host>`, and browsers apply
+`form-action` to the whole redirect chain after a form submit. A server-side redirect from Keycloak
+on to the company login (the redirector, or a `kc_idp_hint`) is therefore dropped silently and
+_Continue_ does nothing. The theme's script is a fresh browser navigation, which `form-action` does
+not govern, so it works for every client.
 One inherent limit: a brokered user does not exist in Keycloak until their first sign-in, so the
 People panel cannot find them by email until then — ask people to sign in once before granting
 access, or set up user federation.

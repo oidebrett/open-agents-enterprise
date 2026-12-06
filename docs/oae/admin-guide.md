@@ -153,7 +153,8 @@ choice. Pick **Keycloak** and fill in:
 The form checks these before creating the server; the secrets are stored write-only.
 
 **Step by step** (installing Keycloak, the realm and clients by script or by hand, every form
-value, users, Entra ID): [`deploy/oae/central-sso/README.md`](../../deploy/oae/central-sso/README.md).
+value, users): [`deploy/oae/central-sso/README.md`](../../deploy/oae/central-sso/README.md); company
+logins (Entra ID, Google, Okta): [`sso-providers.md`](sso-providers.md).
 
 **Creating the realm and clients.** On the machine that runs Keycloak (Docker container
 `oae-sso-keycloak-1`, admin login in `~/.config/oae-sso/keycloak.env`), run
@@ -164,21 +165,11 @@ ID tokens, no direct grants) and writes each client's issuer, ID and secret to
 those values into the form. By hand, mirror those settings in _Clients → Create client_, and for
 the directory client enable only _Service accounts_ and assign `realm-management` → `view-users`.
 
-**Your company login through Keycloak (Microsoft Entra ID).** OAE only ever talks to Keycloak, so
-nothing changes on the OAE side:
-
-1. In Entra ID (_App registrations → New registration_), register an app with redirect URI
-   `https://<keycloak host>/realms/<realm>/broker/entra/endpoint`; create a client secret.
-2. In Keycloak: the realm → _Identity providers → Microsoft_ (or _OpenID Connect v1.0_ with the
-   tenant's issuer `https://login.microsoftonline.com/<tenant id>/v2.0`), alias `entra`, with the
-   app's client ID and secret.
-3. Optional: make it the only way in (_Authentication → browser flow → Identity Provider
-   Redirector_, default provider `entra`), and map the Entra email to the Keycloak user's email.
-
-People then click the OAE sign-in button, sign in with Microsoft, and come back as Keycloak users.
-**Keycloak creates a brokered user at their first sign-in**: until then the People card cannot
-find them by email. Ask people to sign in once before you grant access, or synchronise users into
-Keycloak (LDAP / user federation). Google, Okta or another OIDC/SAML provider work the same way.
+**Your company login through Keycloak (Microsoft Entra ID, Google, Okta, …).** OAE only ever talks
+to Keycloak, so nothing changes on the OAE side: add the company login to the realm as an identity
+provider, step by step in [`sso-providers.md`](sso-providers.md). On a managed appliance, when it is
+the only one, people go straight to it (the login theme skips Keycloak's page). Keycloak creates
+each person at their first sign-in, so ask people to sign in once before you give them Agents.
 
 ## 9. For the platform operator
 
