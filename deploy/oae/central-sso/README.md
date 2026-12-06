@@ -140,50 +140,17 @@ The form checks these before it creates the server, and stores the secrets write
 - **Access to Agents** is given in OAE, not Keycloak: the OAE console → the Agent → _Access_ →
   _People_ (see `docs/oae/admin-guide.md`). Signing in alone grants nothing.
 
-## 5. Use your company login (Microsoft Entra ID)
+## 5. Use your company login (Microsoft Entra ID, Google, Okta, …)
 
-**Register the app in Entra** (the Entra admin center, as a tenant administrator):
+Add the company login to the realm as an identity provider: step-by-step for Microsoft Entra ID,
+Google Workspace and any other OIDC provider in [`docs/oae/sso-providers.md`](../../../docs/oae/sso-providers.md)
+(written for the managed appliance's realm `oae`; use your realm's name instead). The redirect URI to
+register with the provider is `https://keycloak.example.com/realms/acme/broker/<alias>/endpoint`.
 
-1. _App registrations → New registration_: single tenant (_Accounts in this organizational
-   directory only_), redirect URI type **Web**:
-   `https://keycloak.<host>/realms/<realm>/broker/entra/endpoint`. For a managed appliance the realm
-   is `oae` and `<host>` is the console host (`<server name>.<managed domain>`).
-2. _Overview_: note the **Application (client) ID** and the **Directory (tenant) ID** (GUIDs).
-3. _Certificates & secrets → New client secret_: note its **Value** (shown once).
-4. _API permissions_: Microsoft Graph, delegated `openid`, `profile`, `email` (`User.Read` is
-   already there) → _Grant admin consent_.
-5. Optional: _Enterprise applications_ → the same app → _Properties → Assignment required = Yes_,
-   then _Users and groups_: only the people (or groups) assigned there can sign in.
-
-**Managed appliance:** enter the tenant ID, client ID and secret in manidae-cloud's deploy form
-(_Single Sign-On → Managed_). `oae-keycloak-bundle` then sets everything below up (the same values,
-re-applied idempotently; `OAE_KC_ENTRA_*` in its header).
-
-**External Keycloak, by hand**, in realm `<realm>`:
-
-1. _Identity providers → OpenID Connect v1.0_ (not the _Microsoft_ type, which uses the
-   multi-tenant endpoint and admits any Microsoft account): alias **`entra`**, display name
-   `Microsoft`, discovery `https://login.microsoftonline.com/<tenant id>/v2.0/.well-known/openid-configuration`,
-   client authentication _Client secret sent as post_, the client ID and secret → _Add_. Then
-   scopes `openid profile email`, _Trust email_ on, and prompt `select_account` (Microsoft's
-   account chooser; leave it unset to sign people in silently).
-2. _Mappers → Add mapper_: _Attribute Importer_, claim `preferred_username`, user attribute
-   `email`, sync mode _Force_. Entra sends `email` only for people with a mailbox.
-3. To skip Keycloak's page: copy the _browser_ flow, set its _Identity Provider Redirector_'s
-   default provider to `entra`, and bind the copy as the browser flow **override** of
-   `oae-console` and `oae-edge` only (_Clients → the client → Advanced → Authentication flow
-   overrides_). **Never** set the redirector on the realm's own browser flow: the Claude Gateway's
-   device page lets its form redirect only to Keycloak, so a redirect on to Microsoft is silently
-   dropped by the browser and _Continue_ does nothing. For the Claude Gateway, install the login
-   theme `theme/oae` (beside this file; set the realm's login theme to `oae`): it follows the only
-   company-login button from the browser, which that page's policy allows.
-
-People then sign in with Microsoft and come back as Keycloak users. **Keycloak creates a brokered
-user at their first sign-in**: until then the People card cannot find them by email, so ask people
-to sign in once before you grant access, or synchronise users into Keycloak (user federation).
-Signing in to the **console** also needs an OAE account linked to that person (`oae-user add`,
-docs/oae/admin-guide.md); people who only use their Agents go to `https://auth.agents.<host>/apps`.
-Google, Okta or any OIDC/SAML provider is added the same way.
+To skip Keycloak's page when one company login is the only way in, set the realm's login theme to
+`oae` (`theme/oae` beside this file; mount it at `/opt/keycloak/themes/oae` and restart Keycloak).
+Do not use the Identity Provider Redirector on the realm's browser flow: it breaks Claude Gateway
+sign-in (the guide's _Do not_ section says why).
 
 ## Security notes
 

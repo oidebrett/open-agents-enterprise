@@ -26,16 +26,9 @@
 #   OAE_KC_UPSTREAM        host:port Traefik reaches the loopback port on, default 127.0.0.1
 #   OAE_SSO_REPLACE_REDIRECTS=1   prune stale hosts back to just this one (as oae-realm.sh)
 #
-# Optional company login (Microsoft Entra ID), all three or none; README.md section 5 has the Entra
-# app registration (redirect URI https://keycloak.<host>/realms/<realm>/broker/entra/endpoint):
-#   OAE_KC_ENTRA_TENANT_ID     the directory (tenant) ID, a GUID
-#   OAE_KC_ENTRA_CLIENT_ID     the app registration's application (client) ID, a GUID
-#   OAE_KC_ENTRA_CLIENT_SECRET its client secret value
-#   OAE_KC_ENTRA_PROMPT        what Microsoft asks each time: select_account (default), login, or
-#                              none (sign in silently when Microsoft already knows the person)
-# With them, the console and the edge go straight to Microsoft, and the login theme skips Keycloak's
-# page for every other client too (Claude Gateways). Without them, nothing about Entra is touched,
-# so an identity provider an administrator added by hand stays as it is.
+# Company logins (Microsoft Entra ID, Google, Okta, ...) are added by hand in this Keycloak after
+# install: docs/oae/sso-providers.md. Every run installs the login theme `oae`, which skips Keycloak's
+# own page whenever exactly one company login is offered, so people go straight to it.
 set -euo pipefail
 
 [ "${1:-}" = install ] || { echo "usage: oae-keycloak-bundle install" >&2; exit 2; }
@@ -57,24 +50,11 @@ UPSTREAM=${OAE_KC_UPSTREAM:-127.0.0.1}
 PROJECT=oae-keycloak
 CONTAINER=${OAE_KC_CONTAINER:-${PROJECT}-keycloak-1}
 
-ENTRA_TENANT=${OAE_KC_ENTRA_TENANT_ID:-}
-ENTRA_CLIENT=${OAE_KC_ENTRA_CLIENT_ID:-}
-ENTRA_SECRET=${OAE_KC_ENTRA_CLIENT_SECRET:-}
-ENTRA_PROMPT=${OAE_KC_ENTRA_PROMPT:-select_account}
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 
 [[ $REALM =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "realm: lowercase letters, digits, hyphens" >&2; exit 2; }
 [[ $HOST =~ ^[a-z0-9.-]+$ ]] || { echo "host: a DNS name" >&2; exit 2; }
 ISSUER="$PUBLIC_URL/realms/$REALM"
-GUID='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-if [ -n "$ENTRA_TENANT$ENTRA_CLIENT$ENTRA_SECRET" ]; then
-  [ -n "$ENTRA_TENANT" ] && [ -n "$ENTRA_CLIENT" ] && [ -n "$ENTRA_SECRET" ] \
-    || { echo "Entra: set the tenant ID, client ID and client secret together" >&2; exit 2; }
-  # The issuer Entra signs with names the tenant GUID, so a domain name here would never validate.
-  [[ $ENTRA_TENANT =~ $GUID ]] || { echo "Entra tenant ID: the directory (tenant) ID GUID, not a domain" >&2; exit 2; }
-  [[ $ENTRA_CLIENT =~ $GUID ]] || { echo "Entra client ID: the application (client) ID GUID" >&2; exit 2; }
-  case $ENTRA_PROMPT in select_account|login|none) ;; *) echo "OAE_KC_ENTRA_PROMPT: select_account, login or none" >&2; exit 2 ;; esac
-fi
 
 umask 077
 install -d -m700 "$DIR"
@@ -279,82 +259,6 @@ ensure_service      oae-claude-clients "$OAE_KC_CLAUDE_SECRET"    manage-clients
 kc update "realms/$REALM" -s loginTheme=oae
 echo "oae-keycloak-bundle: realm $REALM provisioned (issuer $ISSUER)"
 
-# --- 2b. Optional company login: Microsoft Entra ID as the realm's identity provider `entra`.
-
-# ensure_entra: the provider (Entra's v2.0 endpoints for this tenant, settings as verified by hand on
-# 2026-12-06), an email mapper, and a copy of the browser flow that goes straight to Microsoft, bound
-# to the console and the edge only. The realm-wide browser flow is left alone on purpose: the Claude
-# Gateway device page's Content-Security-Policy lets its form redirect only to Keycloak, so an HTTP
-# redirect on to Microsoft would be dropped by the browser; the login theme skips that page instead.
-ensure_entra() {
-  local alias=entra base="https://login.microsoftonline.com/$ENTRA_TENANT" verb
-  local settings=(
-    -s displayName=Microsoft -s enabled=true -s trustEmail=true
-    -s storeToken=false -s linkOnly=false -s hideOnLogin=false
-    -s "config.issuer=$base/v2.0"
-    -s "config.authorizationUrl=$base/oauth2/v2.0/authorize"
-    -s "config.tokenUrl=$base/oauth2/v2.0/token"
-    -s "config.jwksUrl=$base/discovery/v2.0/keys"
-    -s "config.logoutUrl=$base/oauth2/v2.0/logout"
-    -s "config.metadataDescriptorUrl=$base/v2.0/.well-known/openid-configuration"
-    -s config.userInfoUrl=https://graph.microsoft.com/oidc/userinfo
-    -s config.useJwksUrl=true -s config.validateSignature=true
-    -s config.clientAuthMethod=client_secret_post
-    -s "config.clientId=$ENTRA_CLIENT" -s "config.clientSecret=$ENTRA_SECRET"
-    -s "config.defaultScope=openid profile email"
-    -s "config.prompt=$ENTRA_PROMPT" -s config.syncMode=IMPORT
-  )
-  if kc get "identity-provider/instances/$alias" -r "$REALM" >/dev/null 2>&1; then
-    kc update "identity-provider/instances/$alias" -r "$REALM" "${settings[@]}"
-    verb=updated
-  else
-    kc create identity-provider/instances -r "$REALM" -s "alias=$alias" -s providerId=oidc \
-      "${settings[@]}" >/dev/null
-    verb=created
-  fi
-  echo "oae-keycloak-bundle: Microsoft Entra ID sign-in $verb (tenant $ENTRA_TENANT)"
-
-  # Entra sends `email` only for people with a mailbox; preferred_username is their sign-in address
-  # (for example name@tenant.onmicrosoft.com), which OAE and the Claude Gateway need as the email.
-  if ! kc get "identity-provider/instances/$alias/mappers" -r "$REALM" \
-      | jq -e 'any(.[]; .name == "email from sign-in name")' >/dev/null; then
-    kc create "identity-provider/instances/$alias/mappers" -r "$REALM" \
-      -s 'name=email from sign-in name' -s "identityProviderAlias=$alias" \
-      -s identityProviderMapper=oidc-user-attribute-idp-mapper \
-      -s config.syncMode=FORCE -s config.claim=preferred_username -s 'config."user.attribute"=email' >/dev/null
-  fi
-
-  # The browser flow's copy whose Identity Provider Redirector goes to Entra (Keycloak's built-in
-  # flows cannot carry that setting reliably across versions, so a copy is the stable form).
-  local flow=browser-entra flow_id redirector exec_id cfg_id
-  flow_id=$(kc get authentication/flows -r "$REALM" | jq -r --arg a "$flow" '.[] | select(.alias == $a) | .id')
-  if [ -z "$flow_id" ]; then
-    kc create authentication/flows/browser/copy -r "$REALM" -s "newName=$flow" >/dev/null
-    flow_id=$(kc get authentication/flows -r "$REALM" | jq -r --arg a "$flow" '.[] | select(.alias == $a) | .id')
-  fi
-  [ -n "$flow_id" ] || { echo "oae-keycloak-bundle: could not create the $flow flow" >&2; return 1; }
-  redirector=$(kc get "authentication/flows/$flow/executions" -r "$REALM" \
-    | jq -c 'first(.[] | select(.providerId == "identity-provider-redirector")) // empty')
-  [ -n "$redirector" ] || { echo "oae-keycloak-bundle: no Identity Provider Redirector in $flow" >&2; return 1; }
-  exec_id=$(jq -r .id <<<"$redirector")
-  cfg_id=$(jq -r '.authenticationConfig // empty' <<<"$redirector")
-  if [ -n "$cfg_id" ]; then
-    kc update "authentication/config/$cfg_id" -r "$REALM" -s config.defaultProvider=$alias
-  else
-    kc create "authentication/executions/$exec_id/config" -r "$REALM" \
-      -s alias=oae-entra-redirect -s config.defaultProvider=$alias >/dev/null
-  fi
-  local client cid
-  for client in oae-console oae-edge; do
-    cid=$(client_id_of "$client")
-    kc update "clients/$cid" -r "$REALM" -s "authenticationFlowBindingOverrides.browser=$flow_id"
-  done
-  echo "oae-keycloak-bundle: console and edge sign-in go straight to Microsoft"
-}
-
-if [ -n "$ENTRA_TENANT" ]; then
-  ensure_entra
-fi
 
 # --- 3. Publish keycloak.<host> through the host Traefik, and lock /admin to loopback (operators
 # reach it over an SSH tunnel; docs/oae/sso-design.md). /realms/* stays public. The shared allow
