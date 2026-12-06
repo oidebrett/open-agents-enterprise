@@ -105,8 +105,19 @@ irreducibly manual, because it needs an app registration in **their** tenant:
    everyone goes straight to the company login.
 
 Full steps for Entra ID and Google are in
-[`central-sso/README.md` § 5](../../deploy/oae/central-sso/README.md). Because bundling pre-creates
-the realm, clients and broker redirect URI, this shrinks to "register one app, paste two values."
+[`central-sso/README.md` § 5](../../deploy/oae/central-sso/README.md). For **Entra ID** the managed
+appliance automates step 2: the deploy form takes the tenant ID, client ID and secret, and
+`oae-keycloak-bundle` creates the `entra` provider (Microsoft's account chooser on), an email mapper
+from `preferred_username`, and a copy of the browser flow that goes straight to Microsoft, bound to
+`oae-console` and `oae-edge` only. Every appliance also gets the login theme `oae`, which skips
+Keycloak's page when one company login is the only way in.
+
+Why two mechanisms (found live, 2026-12-06): the Claude Gateway's device page sends
+`form-action 'self' https://keycloak.<host>`, and browsers apply `form-action` to the whole redirect
+chain after a form submit. A server-side redirect from Keycloak on to `login.microsoftonline.com`
+(the Identity Provider Redirector, or a `kc_idp_hint`) is therefore dropped silently and _Continue_
+does nothing. The redirector is safe only for clients whose sign-in starts with a link (console,
+edge); the theme's script is a fresh browser navigation, which `form-action` does not govern.
 One inherent limit: a brokered user does not exist in Keycloak until their first sign-in, so the
 People panel cannot find them by email until then — ask people to sign in once before granting
 access, or set up user federation.
