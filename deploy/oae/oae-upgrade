@@ -120,8 +120,34 @@ apply_version() {  # apply_version MODE REF CONTROLLER RUNTIME EDGE   (MODE: app
     kubectl -n envoy-gateway-system rollout status deploy/envoy-gateway --timeout=180s >/dev/null
     log "enabled Envoy Gateway EnvoyPatchPolicy (RFC-0044 channel egress)"
   fi
-  (cd $SRC && helm upgrade oce deploy/helm/openclaw-enterprise --kube-context "$(kubectl config current-context)" \
-    --namespace openclaw-system -f $P/occ/values.yaml -f $P/occ/site-values.yaml --wait --timeout 15m) >/dev/null
+  # Stop OCC's writers before helm's pre-upgrade Job migrates the database, as upstream's own upgrade
+  # does ("stop every writer"): a running API/worker holds locks that the migrations' ACCESS EXCLUSIVE
+  # ALTERs deadlock on (hit 2026-12-14 on upstream 0104, `ALTER TABLE occ.namespaces`; the Job failed
+  # with MIGRATION_FAILED and its transaction rolled back). Their replica counts come back after helm
+  # whether it succeeds or not, so a refused upgrade leaves the previous release serving.
+  local writers="openclaw-enterprise-api openclaw-enterprise-worker" w replicas=""
+  for w in $writers; do
+    replicas="$replicas $w=$(kubectl -n openclaw-system get deploy "$w" -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 1)"
+  done
+  restore_writers() {
+    local pair
+    for pair in $replicas; do
+      kubectl -n openclaw-system scale deploy "${pair%%=*}" --replicas="${pair#*=}" >/dev/null 2>&1 || true
+    done
+  }
+  for w in $writers; do kubectl -n openclaw-system scale deploy "$w" --replicas=0 >/dev/null; done
+  for i in $(seq 60); do
+    [ -z "$(kubectl -n openclaw-system get pods -o name 2>/dev/null | grep -E 'openclaw-enterprise-(api|worker)-')" ] && break
+    sleep 5
+  done
+  log "stopped the API and worker for the database migration"
+  if ! (cd $SRC && helm upgrade oce deploy/helm/openclaw-enterprise --kube-context "$(kubectl config current-context)" \
+    --namespace openclaw-system -f $P/occ/values.yaml -f $P/occ/site-values.yaml --wait --timeout 15m) >/dev/null; then
+    restore_writers
+    die "helm upgrade failed; the API and worker were restarted on the previous release (see: kubectl -n openclaw-system logs job/oce-initialization -c migration, and the database log)"
+  fi
+  restore_writers
+  for w in $writers; do kubectl -n openclaw-system rollout status deploy "$w" --timeout=300s >/dev/null; done
   if [ -n "$secret_changed" ] && [ -n "$checksum_current" ]; then
     kubectl -n openclaw-system rollout restart deploy/openclaw-enterprise-api deploy/openclaw-enterprise-worker >/dev/null
     kubectl -n openclaw-system rollout status deploy/openclaw-enterprise-api --timeout=300s >/dev/null
