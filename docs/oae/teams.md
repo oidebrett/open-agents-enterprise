@@ -24,8 +24,8 @@ channels are all in `EMBEDDED_DIRECT_CHANNELS`: the driver then skips both upstr
 channel-egress guard — which would otherwise refuse the Embedded runtime's direct public egress
 (`allow-agent-runtime`) with `ChannelPublicEgressPolicyConflict` / `DEPENDENCY_UNAVAILABLE` at
 `gateway_channel_network_policy` — and the per-Agent proxy binding and `HTTPS_PROXY` the gateway
-deployment would otherwise require. The Teams app password arrives as an Agent-only Secret binding
-next to the model key it already holds. Teams on a Dedicated Agent still needs OCE's channel runtime
+deployment would otherwise require. The Teams app password arrives as a Credential Source binding,
+delivered with the model key at gateway startup (`gatewayStartupCredentials`). Teams on a Dedicated Agent still needs OCE's channel runtime
 plus Microsoft hosts in the proxy (not done).
 
 ## Security of the public path
@@ -58,12 +58,12 @@ Agent → Configuration → **Channels** → **Microsoft Teams** card (beside Sl
 Dedicated Agents). Scroll the drawer past App ID / Tenant ID to reach **Teams app password**:
 
 - **Enable Microsoft Teams**, enter **App ID** and **App Tenant ID**.
-- **Teams app password** → open the combobox → **Create new Secret…** → paste the Azure client
-  secret **Value**. The binding key is fixed to `MSTEAMS_APP_PASSWORD`. (Creating the Secret stores
-  it in the Namespace immediately, even before the channel save completes.)
+- **Teams app password** → open the combobox → create a new Credential Source → paste the Azure
+  client secret **Value**. The binding key is fixed to `MSTEAMS_APP_PASSWORD`. (TokenService takes
+  custody immediately, even before the channel save completes.)
 - **Direct messages** → **Anyone** (open) for a Web Chat test; use pairing/allowlist in production.
-- **Save**. On save the Agent's service principal is granted `operate` on the Secret, and
-  `oae-edge sync` publishes the `/api/messages` route.
+- **Save**, then deploy with **Development mode** (Embedded). Deploy grants the Agent's service
+  principal `operate` on the Source, and `oae-edge sync` publishes the `/api/messages` route.
 
 > **Console fixes (ride the next controller image rebuild):** three console-only bugs were fixed on
 > `oae` but only reach deploys after a multi-arch controller rebuild + re-pin in manidae:
@@ -98,14 +98,15 @@ Use this on a testbed whose console image predates the save-gate fix, or to scri
 on the box (`. /opt/oce/env.sh`); `OCC=/opt/oce/src/bin/occ`. All resources are namespace-scoped by
 the **`ns_…` ID** (`$OCC namespace list`).
 
-Find the Agent, its Configuration and service principal, and the Secret:
+Find the Agent, its Configuration and service principal, and the Credential Source:
 
 ```bash
 NS=ns_...                       # occ namespace list
 OCC="/opt/oce/src/bin/occ --namespace $NS"
 $OCC agent list                 # -> agent ID (agt_…), CONFIGURATION (cfg_…), SERVICE PRINCIPAL (service-agent-agt_…), MODE=embedded
-$OCC secret list                # -> the Teams secret ID (sec_…); create it first if absent:
-                                #    console Namespace → Secrets, or `occ secret create`
+$OCC credential-source list     # -> the Teams Source ID (cs_…); create it first if absent, off the
+                                #    command line: jq -Rs '{name:"Teams app password",type:"static",secret:gsub("\n";"")}' \
+                                #    < password.txt > src.json && $OCC credential-source create --file src.json
 ```
 
 **Update the Configuration** — add `channels.msteams`, enable the `msteams` plugin, and set the
@@ -125,7 +126,7 @@ pl['allow']=sorted(set((pl.get('allow') or [])+["msteams"]))
 pl.setdefault('entries',{})['msteams']={"enabled":True}
 doc={"values":v,
   "secretBindings":{"MSTEAMS_APP_PASSWORD":{
-     "source":{"kind":"secret","namespaceId":d['namespaceId'],"id":"<sec_…>"},
+     "source":{"kind":"credential_source","namespaceId":d['namespaceId'],"id":"<cs_…>"},
      "delivery":{"type":"env"}}},
   "expectedGeneration":d.get("generation")}
 json.dump(doc,open('upd.json','w'),indent=2)
@@ -133,22 +134,12 @@ PY
 $OCC configuration update <cfg_…> --file upd.json
 ```
 
-**Grant the Agent `operate` on the Secret** (role **"Agent Secret operate"**, `operate` on
-`secret`), mirroring how its model secret is bound:
+**Deploy** a new revision (Development mode: the Agent is Embedded) so the gateway pod picks up the
+plugin + env and the edge publishes the route. Deploy grants the Agent `operate` on the Source when
+you may operate it:
 
 ```bash
-ROLE=$($OCC iam role list -o json | python3 -c 'import sys,json;print(next(r["id"] for r in json.load(sys.stdin) if r["name"]=="Agent Secret operate"))')
-cat > binding.json <<JSON
-{"subjectKind":"identity","subjectId":"service-agent-<agt_…>","roleId":"$ROLE","resourceKind":"secret","resourceId":"<sec_…>"}
-JSON
-$OCC iam access-binding create --file binding.json
-```
-
-**Deploy** a new revision so the gateway pod picks up the plugin + env and the edge publishes the
-route:
-
-```bash
-$OCC agent deploy <agt_…>
+$OCC agent deploy <agt_…> --development
 ```
 
 ### 3. Messaging endpoint
@@ -208,8 +199,8 @@ way to prove the full Teams-client path without a paid subscription.
 ## Console
 
 Agent → Configuration → **Channels** shows a **Microsoft Teams** card beside Slack, on Embedded and
-Dedicated Agents: enable, App ID, Tenant ID, the `MSTEAMS_APP_PASSWORD` Secret (choose or create;
-the Agent is granted `operate` on save), direct-message policy, and the exact messaging endpoint
+Dedicated Agents: enable, App ID, Tenant ID, the `MSTEAMS_APP_PASSWORD` Credential Source (choose
+or create; the Agent is granted `operate` on deploy), direct-message policy, and the exact messaging endpoint
 (`GET /oae/api/agent` returns the Agent's host). The Credentials tab no longer blocks Teams. See the
 console-fixes note under [step 2](#2-enable-teams-on-the-agent--console).
 
@@ -242,8 +233,8 @@ end to end on a Dedicated Agent since the sync.
 
 `deploy/oae/runtime-hermes` adds the Microsoft Teams SDK (Hermes's `teams` extra) to the official
 image. The Hermes driver turns `channels.msteams` into `TEAMS_CLIENT_ID/TENANT_ID/PORT` and
-`TEAMS_ALLOW_ALL_USERS` or `TEAMS_ALLOWED_USERS`, with the app password from the same Secret
-binding; port 3978 is opened only when Teams is on, and the edge routes `/api/messages` there
+`TEAMS_ALLOW_ALL_USERS` or `TEAMS_ALLOWED_USERS`, with the app password from the same Credential
+Source binding (resolved at startup through `gatewayStartupCredentials`); port 3978 is opened only when Teams is on, and the edge routes `/api/messages` there
 (identity-only strip: Bot Framework's token is in `Authorization`).
 
 Verified 2026-11-07: Bot Framework delivers to Hermes, the plugin validates the token (unsigned:

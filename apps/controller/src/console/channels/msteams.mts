@@ -1,9 +1,11 @@
 // OAE: Microsoft Teams channel editor (OpenClaw's msteams plugin). Teams runs on Embedded Agents
 // without the channel runtime; Bot Framework posts to https://<agent host>/api/messages, which
 // the OAE edge routes to the gateway (docs/oae/teams.md).
-import type { SecretMetadata } from "@openclaw-enterprise/contracts";
+import type { SecretBinding } from "@openclaw-enterprise/contracts";
 import { element } from "../dom.mjs";
-import { createSecretReferenceField, secretBinding } from "../agents/secret-picker.mjs";
+// OAE: the app password is a static Credential Source, chosen like Slack's tokens (upstream retired
+// Namespace Secrets in #8236).
+import { createInlineStaticCredentialSourcePicker } from "../credential-source-picker.mjs";
 import {
   type ChannelDrawerContext,
   type ChannelProvider,
@@ -84,7 +86,7 @@ function supportTeams(values: ChannelValues): ChannelSupport<TeamsConfig> {
   ) {
     return {
       supported: false,
-      reason: `The Teams app password must be the ${PASSWORD.key} Secret binding to edit Teams here. Set appPassword to \${${PASSWORD.key}} in the Configuration JSON.`,
+      reason: `The Teams app password must be the ${PASSWORD.key} credential binding to edit Teams here. Set appPassword to \${${PASSWORD.key}} in the Configuration JSON.`,
       config,
     };
   }
@@ -131,24 +133,17 @@ function updatedSecretBindings(context: ChannelDrawerContext) {
   if (context.draftSecretBindings === undefined) {
     return undefined;
   }
-  const secret = context.draftChangedSecrets?.[PASSWORD.key];
-  return {
-    secretBindings: context.draftSecretBindings,
-    changedSecrets: secret === undefined ? [] : [secret],
-  };
+  return { secretBindings: context.draftSecretBindings };
 }
 
-function bindSecret(context: ChannelDrawerContext, secret: SecretMetadata) {
-  context.draftSecretBindings = {
-    ...activeSecretBindings(context),
-    [PASSWORD.key]: secretBinding(secret),
-  };
-  context.draftChangedSecrets = { ...(context.draftChangedSecrets ?? {}), [PASSWORD.key]: secret };
-}
-
-function agentName(context: ChannelDrawerContext) {
-  const name = typeof context.agentName === "function" ? context.agentName() : context.agentName;
-  return typeof name === "string" && name.trim().length ? name.trim() : "Teams";
+/** The bound Source when it is this Namespace's Credential Source delivered as env (as Slack). */
+function bindingSource(binding: SecretBinding | undefined, namespaceId: string) {
+  const source = binding?.source;
+  return source?.kind === "credential_source" &&
+    source.namespaceId === namespaceId &&
+    (binding?.delivery === undefined || binding.delivery.type === "env")
+    ? source
+    : null;
 }
 
 function appendFields(body: HTMLFormElement, config: TeamsConfig, context: ChannelDrawerContext) {
@@ -191,26 +186,28 @@ function appendFields(body: HTMLFormElement, config: TeamsConfig, context: Chann
     },
     () => {},
   );
-  const picker = createSecretReferenceField({
-    context,
-    id: "msteams-secret-app-password",
+  const picker = createInlineStaticCredentialSourcePicker(context, body, {
+    id: "msteams-source-app-password",
     label: PASSWORD.label,
-    getCurrentSource: () => activeSecretBindings(context)[PASSWORD.key]?.source,
-    onSecretSelected: (secret) => bindSecret(context, secret),
-    createSecretName: () => `${agentName(context)} ${PASSWORD.secretName}`,
-    createDialogTitle: `Create ${PASSWORD.label} Secret`,
-    createFixedKey: {
-      label: "Binding key",
-      value: PASSWORD.key,
-      hint: "The Azure Bot's client secret value (Certificates & secrets). This environment key is fixed for Teams.",
+    initial: bindingSource(activeSecretBindings(context)[PASSWORD.key], context.namespaceId),
+    inputClassName: "channel-field",
+    deliveryHint:
+      "The Azure Bot's client secret value (Certificates & secrets), delivered to the Agent as MSTEAMS_APP_PASSWORD.",
+    onChange(source) {
+      const next = { ...activeSecretBindings(context) };
+      if (source) {
+        next[PASSWORD.key] = { source, delivery: { type: "env" } };
+      } else {
+        delete next[PASSWORD.key];
+      }
+      context.draftSecretBindings = next;
     },
-    metadataLabel: "View Teams app password Secret metadata",
-    ...(context.creating
-      ? { stagedHint: "Secret selected. Apply channel settings, then Create Agent binds it." }
-      : {}),
-    fieldClassName: "channel-field channel-reference",
-    selectClassName: "channel-select",
+    onPending: (pending) => context.onEnrollmentPending?.(pending),
   });
+  picker.field.classList.add("channel-field", "channel-reference");
+  picker.control.classList.add("channel-select");
+  picker.control.dataset.channelBinding = "";
+  picker.setActive(true);
   body.append(
     field(
       "Microsoft App ID",
@@ -252,13 +249,18 @@ export const msteams = {
   name: "Microsoft Teams",
   description: "Bot Framework messages from Teams or an Azure Bot's Web Chat.",
   setup:
-    "Register an Azure Bot, then provide its App ID, Tenant ID and the MSTEAMS_APP_PASSWORD Secret binding.",
+    "Register an Azure Bot, then provide its App ID, Tenant ID and a ready static Credential Source for MSTEAMS_APP_PASSWORD.",
   plugin: "msteams",
   embedded: true,
   secretBindings: MSTEAMS_SECRET_BINDINGS,
+  acceptsBinding: (source, namespaceId) =>
+    source?.kind === "credential_source" && source.namespaceId === namespaceId,
   listFields: ["msteams-dm-user-ids"],
   support: supportTeams,
   validate(body) {
+    if (body.querySelector(".credential-enrollment:not([hidden])")) {
+      return "Create the new credential or Cancel before saving channel settings.";
+    }
     if (!GUID.test(value(body, "msteams-app-id"))) {
       return "Enter the Microsoft App ID, a GUID such as 00000000-0000-0000-0000-000000000000.";
     }

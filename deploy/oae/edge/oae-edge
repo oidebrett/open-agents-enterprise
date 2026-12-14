@@ -299,7 +299,10 @@ gateway_identities() {  # gateway_identities NS AGENT_ID CONFIG_ID ORIGIN PEOPLE
   if [ "$(jq -cS . <<<"$want")" = "$(jq -cS .values <<<"$cfg")" ]; then return 1; fi
   local f; f=$(mktemp); jq -c '{values: .}' <<<"$want" > "$f"
   $OCC configuration update "$3" --namespace "$1" --file "$f" --output json >/dev/null; rm -f "$f"
-  $OCC agent deploy "$2" --namespace "$1" --output json >/dev/null
+  # OCE refuses an Embedded deploy without the development opt-in (tools can read the gateway's
+  # startup credentials); every OAE Agent kind the edge serves is Embedded. A Dedicated Agent without
+  # an execution Sandbox needs it too.
+  $OCC agent deploy "$2" --namespace "$1" --development --output json >/dev/null
   return 0
 }
 

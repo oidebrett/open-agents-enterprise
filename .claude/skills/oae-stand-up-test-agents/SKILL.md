@@ -16,11 +16,17 @@ admin — no browser console needed.
 - `occ` CLI: `/opt/oce/src/bin/occ`. It defaults to `--url http://127.0.0.1:18480` and
   `--service-key-file /opt/oce/prod/secure/initial-admin-service-key.json` (admin). `--namespace`
   needs the **ID** (`ns_…`), not the name — get it from `occ namespace list`.
-- Credentials already in the namespace Secret library (`occ --namespace ns_… secret list -o json`).
-  You need, by provider: an **Anthropic** secret (subscription token or API key) for OpenClaw / Claude
-  Code / Claude Gateway / Hermes-on-Anthropic; a valid **OpenAI** API key for Codex; and the **Teams
-  app password** (`MSTEAMS_APP_PASSWORD`) for any Teams channel. Create missing ones in the console
-  (Credentials → Create Secret) — do **not** paste secret values into the shell.
+- Credentials as static **Credential Sources** (`occ --namespace ns_… credential-source list -o json`;
+  Namespace Secrets were retired upstream in #8236). You need, by provider: an **Anthropic** Source
+  (subscription token or API key) for OpenClaw / Claude Code / Claude Gateway / Hermes-on-Anthropic;
+  a valid **OpenAI** API key for Codex; and the **Teams app password** (`MSTEAMS_APP_PASSWORD`) for
+  any Teams channel. Create missing ones in the console, or from a file so the value never reaches
+  the command line or shell history:
+  `jq -Rs '{name:"…",type:"static",secret:gsub("\n";"")}' < key.txt > src.json && $OCC credential-source create --file src.json`
+  (add `config:{provider_preset:"openai"}` for an OpenAI key).
+- **Development mode.** OCE refuses an Embedded deploy without it (tools in an Embedded gateway can
+  read its startup credentials): deploy with `occ agent deploy <agt_…> --development`. Every
+  harness below except Codex is Embedded.
 - For **Dedicated channel agents (Codex + Teams)**: Envoy Gateway must have
   `enableEnvoyPatchPolicy: true` (the install's `scripts/setup-channel-egress` and the fixed
   `oae-upgrade` set it). Verify:
@@ -51,12 +57,13 @@ browser control UI).
 . /opt/oce/env.sh
 NS=ns_...                                   # occ namespace list
 OCC="/opt/oce/src/bin/occ --namespace $NS"
-$OCC secret list -o json                    # note credential IDs
+$OCC credential-source list -o json         # note Source IDs (cs_…)
 $OCC agent list                             # pick a deployable agent as the template
 $OCC configuration get <cfg_id> -o json > /tmp/tmpl.json
 ```
 
-Create each non-Codex harness (example: OpenClaw, Anthropic secret `$ANTH`):
+Create each non-Codex harness (example: OpenClaw, Anthropic Source `$ANTH`; the template's
+`secretBindings` must already point at Credential Sources — `{"source":{"kind":"credential_source",…}}`):
 
 ```bash
 jq '{kind:"agent", values:.values, secretBindings:.secretBindings}
@@ -65,10 +72,11 @@ jq '{kind:"agent", values:.values, secretBindings:.secretBindings}
 CFG=$($OCC configuration create --file /tmp/cfg.json -o json | jq -r .id)
 cat > /tmp/agent.json <<JSON
 {"name":"OpenClawFront","configurationId":"$CFG","executionMode":"embedded",
- "harnessAuth":{"method":"api_key","source":{"id":"$ANTH","kind":"secret","namespaceId":"$NS"}}}
+ "credentialSources":[{"sourceId":"$ANTH"}],
+ "harnessAuth":{"method":"credential_source","sourceId":"$ANTH"}}
 JSON
 AID=$($OCC agent create --file /tmp/agent.json -o json | jq -r .id)
-$OCC agent deploy "$AID"                                   # creates the revision + rolls the pod
+$OCC agent deploy "$AID" --development                     # Embedded needs it; creates the revision + rolls the pod
 ```
 
 - **Claude Gateway**: `agentRuntime.id=claude-gateway`, drop `.values.channels`, `secretBindings={}`
@@ -92,7 +100,8 @@ jq --slurpfile p /tmp/codex-preset.json '{kind:"agent",
         "models":[{"id":"gpt-5.6-luna","name":"gpt-5.6-luna"}]}}}
     | .plugins = $p[0].template.configuration.values.plugins ),
   secretBindings: .secretBindings }' /tmp/tmpl.json > /tmp/cfg-codex.json
-# executionMode "dedicated", harnessAuth api_key -> the OpenAI secret. deploy as above.
+# executionMode "dedicated", harnessAuth credential_source -> the OpenAI Source. deploy as above
+# (Dedicated without an execution Sandbox also needs --development).
 ```
 
 The `baseUrl http://127.0.0.1:9` is intentional (the Codex CLI handles OpenAI itself). Confirm success
@@ -102,7 +111,7 @@ in the **runtime** pod: `codex.model_probe ... code:"READY"` and the runtime pod
 ## Teams wiring
 
 The template's `values.channels.msteams` already carries the shared Azure bot (`appId`, `tenantId`,
-`appPassword` → `MSTEAMS_APP_PASSWORD` env from the secret binding). Keep it for the four
+`appPassword` → `MSTEAMS_APP_PASSWORD` env from the Credential Source binding). Keep it for the four
 channel-capable harnesses. One Azure bot points at **one** agent's messaging endpoint at a time; the
 endpoint is `https://agent-<hash>.agents.<console-host>/api/messages` — find it from the agent's
 `-teams` ingress backend: `kubectl -n <tenant-ns> get ingress | grep teams`.

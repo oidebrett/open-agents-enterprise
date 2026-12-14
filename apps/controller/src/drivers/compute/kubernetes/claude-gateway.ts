@@ -27,6 +27,7 @@ import type {
   OpenClawConfigurationDocument,
 } from "@openclaw-enterprise/contracts";
 import type { KubernetesObjectApi, V1Deployment } from "@kubernetes/client-node";
+import { resolveOaeStartupCredentials } from "./oae-startup-credentials.ts";
 import { numericErrorStatus } from "@openclaw-enterprise/utils";
 
 /** Harness id selected by `agentRuntime.id: "claude-gateway"`. */
@@ -266,33 +267,6 @@ class ClaudeGatewayWorkloads {
     );
   }
 
-  /** The Anthropic key, copied from the source Secret the revision's binding resolved (uid-checked). */
-  private async anthropicKey(revision: AgentRevision, context: ComputeRevisionContext | undefined) {
-    const auth = context?.harnessAuth as
-      { method?: string; backendRef?: { name: string; key: string; uid: string } } | undefined;
-    if (!auth || auth.method !== "api_key" || !auth.backendRef) {
-      throw new ClaudeGatewayConfigurationError(
-        "A Claude Gateway needs an Anthropic API key from a Secret.",
-      );
-    }
-    const source = await this.driver.controlNamespace(revision.namespaceId);
-    const control = await this.driver.clients(source.plane);
-    const secret = await control.core.readNamespacedSecret({
-      name: auth.backendRef.name,
-      namespace: source.name,
-    });
-    if (secret.metadata?.deletionTimestamp || secret.metadata?.uid !== auth.backendRef.uid) {
-      throw new ClaudeGatewayConfigurationError(
-        "The Anthropic key Secret changed identity or is being deleted.",
-      );
-    }
-    const value = secret.data?.[auth.backendRef.key];
-    if (!value) {
-      throw new ClaudeGatewayConfigurationError("The Anthropic key Secret has no value.");
-    }
-    return value; // base64, as Secret data
-  }
-
   async prepare(
     revision: AgentRevision,
     context?: ComputeRevisionContext,
@@ -334,7 +308,14 @@ class ClaudeGatewayWorkloads {
       metadata: { ...meta(n.env), resourceVersion: existing?.metadata?.resourceVersion },
       type: "Opaque",
       data: {
-        ANTHROPIC_API_KEY: await this.anthropicKey(revision, context),
+        // OAE: the Anthropic key the Worker resolved for this embedded Gateway.
+        ANTHROPIC_API_KEY: (
+          await resolveOaeStartupCredentials(
+            context,
+            "ANTHROPIC_API_KEY",
+            (message) => new ClaudeGatewayConfigurationError(message),
+          )
+        ).ANTHROPIC_API_KEY!,
         MASKER_KEY: keep("MASKER_KEY"),
         MASK_SECRET: keep("MASK_SECRET"),
         GATEWAY_JWT_SECRET: keep("GATEWAY_JWT_SECRET"),

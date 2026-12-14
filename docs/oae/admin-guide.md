@@ -57,8 +57,9 @@ Console → **Agents → Create Agent**. Choose a **Provider**, then a **Harness
 | Anthropic                              | **Claude Code** | OpenClaw's gateway with every turn run by Claude Code (Embedded) |
 | OpenAI / Anthropic / OpenAI-compatible | **Hermes**      | Hermes Agent (Embedded)                                          |
 
-- **API key**: paste it, or pick an existing Secret. Each Agent may use only the Secrets granted
-  to it; the console grants the one you pick.
+- **Model credential**: paste the key (it becomes a static **Credential Source**, held by
+  TokenService), or pick an existing one. Each Agent may use only the Sources granted to it; the
+  console grants the one you pick.
 - **OpenAI-compatible**: any HTTPS endpoint ending in `/v1` (a model gateway, NVIDIA, a
   self-hosted server). Its key is sent only to that host.
 - **Claude Code with a Claude subscription** (personal Agents only): instead of an Anthropic API
@@ -69,7 +70,10 @@ Console → **Agents → Create Agent**. Choose a **Provider**, then a **Harness
 - **Execution mode**: Embedded runs the agent inside its gateway Pod; Dedicated (Codex) runs it in
   a separate Pod. Anthropic, OpenAI-compatible, Claude Code and Hermes are Embedded.
 
-Then **Deploy**. Every deploy is a new immutable version; the Agent page shows its status and logs.
+Then **Deploy** with **Development mode** selected. Every OAE Agent kind is Embedded, and since
+OCE retired Namespace Secrets (upstream #8236) it refuses an Embedded deploy without that opt-in:
+tools inside an Embedded gateway can read its startup credentials, so use keys you can revoke.
+Every deploy is a new immutable version; the Agent page shows its status and logs.
 
 ## 4. How people reach their Agents
 
@@ -106,10 +110,10 @@ Teams works for OpenClaw (Embedded and Dedicated) and Hermes Agents.
 **In the console**, Agent → **Configuration → Channels → Microsoft Teams**:
 
 1. Enable it; enter the App ID and Tenant ID.
-2. **Teams app password**: create a Secret with the client secret value (or pick one).
+2. **Teams app password**: create a Credential Source with the client secret value (or pick one).
 3. **Direct messages**: _Anyone in the bot's tenant_, _only listed Entra user IDs_, _pairing_
    (approve each new person in the Agent), or _disabled_.
-4. Save, then **Deploy** the new version.
+4. Save, then **Deploy** the new version (Development mode).
 5. Copy the **messaging endpoint** the card shows (`https://agent-…/api/messages`) into the Azure
    Bot's _Settings → Configuration → Messaging endpoint_, and Apply.
 
@@ -124,8 +128,8 @@ so the Teams plugin checks Microsoft's signature on every request instead.
 ## 6. Channels: Slack
 
 Agent → **Configuration → Channels → Slack** (Socket Mode). Slack needs a **Dedicated** Agent
-(Codex). Create a Slack app with Socket Mode, then bind its app token and bot token as Secrets on
-the card and choose channels and people. See the OCE guide `docs/guides/integrations/slack.md`.
+(Codex). Create a Slack app with Socket Mode, then bind its app token and bot token as Credential
+Sources on the card and choose channels and people. See the OCE guide `docs/guides/integrations/slack.md`.
 
 ## 7. Day-to-day checks
 

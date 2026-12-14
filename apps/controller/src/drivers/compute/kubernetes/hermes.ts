@@ -24,6 +24,7 @@ import type {
 import type { KubernetesObjectApi, V1Deployment } from "@kubernetes/client-node";
 import { numericErrorStatus } from "@openclaw-enterprise/utils";
 import { normalizeOpenAiBaseUrl } from "../../openai-endpoint.ts";
+import { resolveOaeStartupCredentials } from "./oae-startup-credentials.ts";
 
 /** Harness id selected by `agentRuntime.id: "hermes"`. */
 export const HERMES_HARNESS_ID = "hermes";
@@ -233,64 +234,16 @@ class HermesWorkloads {
     );
   }
 
-  /** The model key, copied from the source Secret the revision's binding resolved (uid-checked). */
-  private async modelKey(revision: AgentRevision, context: ComputeRevisionContext | undefined) {
-    const auth = context?.harnessAuth as
-      { method?: string; backendRef?: { name: string; key: string; uid: string } } | undefined;
-    if (!auth || auth.method !== "api_key" || !auth.backendRef) {
-      throw new HermesConfigurationError(
-        "Hermes Agents need an api_key Harness authentication from a Secret.",
-      );
-    }
-    const source = await this.driver.controlNamespace(revision.namespaceId);
-    const control = await this.driver.clients(source.plane);
-    const secret = await control.core.readNamespacedSecret({
-      name: auth.backendRef.name,
-      namespace: source.name,
-    });
-    if (secret.metadata?.deletionTimestamp || secret.metadata?.uid !== auth.backendRef.uid) {
-      throw new HermesConfigurationError(
-        "The Hermes model key Secret changed identity or is being deleted.",
-      );
-    }
-    const value = secret.data?.[auth.backendRef.key];
-    if (!value) {
-      throw new HermesConfigurationError("The Hermes model key Secret has no value.");
-    }
-    return value; // base64, as Secret data
-  }
-
-  /** Hermes's TEAMS_* settings; the app password from its Secret binding (uid-checked). */
-  private async teamsEnvironment(
-    revision: AgentRevision,
-    context: ComputeRevisionContext | undefined,
+  /** Hermes's TEAMS_* settings; the app password is the resolved MSTEAMS_APP_PASSWORD binding. */
+  private teamsEnvironment(
+    credentials: Record<string, string>,
     teams: NonNullable<ReturnType<typeof hermesTeams>>,
-  ): Promise<Record<string, string>> {
-    const projection = context?.secretEnvironment?.find(
-      (each) => each.name === TEAMS_PASSWORD_BINDING,
-    );
-    if (!projection) {
-      throw new HermesConfigurationError(
-        `Hermes Teams needs the ${TEAMS_PASSWORD_BINDING} Secret binding (the Azure Bot's client secret).`,
-      );
-    }
-    const source = await this.driver.controlNamespace(revision.namespaceId);
-    if (projection.backendRef.namespaceName !== source.name) {
-      throw new HermesConfigurationError("The Teams app password Secret is in another namespace.");
-    }
-    const control = await this.driver.clients(source.plane);
-    const secret = await control.core.readNamespacedSecret({
-      name: projection.backendRef.name,
-      namespace: source.name,
-    });
-    if (secret.metadata?.deletionTimestamp || secret.metadata?.uid !== projection.backendRef.uid) {
-      throw new HermesConfigurationError(
-        "The Teams app password Secret changed identity or is being deleted.",
-      );
-    }
-    const password = secret.data?.[projection.backendRef.key];
+  ): Record<string, string> {
+    const password = credentials[TEAMS_PASSWORD_BINDING];
     if (!password) {
-      throw new HermesConfigurationError("The Teams app password Secret has no value.");
+      throw new HermesConfigurationError(
+        `Hermes Teams needs the ${TEAMS_PASSWORD_BINDING} credential binding (the Azure Bot's client secret).`,
+      );
     }
     const b64 = (value: string) => Buffer.from(value).toString("base64");
     return {
@@ -341,18 +294,24 @@ class HermesWorkloads {
     const token =
       existing?.data?.HERMES_DASHBOARD_SESSION_TOKEN ??
       Buffer.from(randomBytes(32).toString("hex")).toString("base64");
+    // OAE: the model key and channel credentials the Worker resolved for this embedded Gateway.
+    const credentials = await resolveOaeStartupCredentials(
+      context,
+      settings.keyEnvironment,
+      (message) => new HermesConfigurationError(message),
+    );
     const secret = {
       apiVersion: "v1",
       kind: "Secret",
       metadata: { ...meta(n.env), resourceVersion: existing?.metadata?.resourceVersion },
       type: "Opaque",
       data: {
-        [settings.keyEnvironment]: await this.modelKey(revision, context),
+        [settings.keyEnvironment]: credentials[settings.keyEnvironment]!,
         ...(settings.baseUrl
           ? { OPENAI_BASE_URL: Buffer.from(settings.baseUrl).toString("base64") }
           : {}),
         HERMES_DASHBOARD_SESSION_TOKEN: token,
-        ...(teams ? await this.teamsEnvironment(revision, context, teams) : {}),
+        ...(teams ? this.teamsEnvironment(credentials, teams) : {}),
       },
     };
     await (existing
