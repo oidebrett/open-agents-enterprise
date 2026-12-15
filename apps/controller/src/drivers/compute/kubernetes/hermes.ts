@@ -25,6 +25,7 @@ import type { KubernetesObjectApi, V1Deployment } from "@kubernetes/client-node"
 import { numericErrorStatus } from "@openclaw-enterprise/utils";
 import { normalizeOpenAiBaseUrl } from "../../openai-endpoint.ts";
 import { resolveOaeStartupCredentials } from "./oae-startup-credentials.ts";
+import { isOaeRuntimeRevision, selectedAgentRuntime } from "./oae-runtime.ts";
 
 /** Harness id selected by `agentRuntime.id: "hermes"`. */
 export const HERMES_HARNESS_ID = "hermes";
@@ -85,8 +86,9 @@ type DriverInternals = {
 
 export class HermesConfigurationError extends Error {}
 
-export const isHermesRevision = (revision: Pick<AgentRevision, "harness">): boolean =>
-  revision.harness?.id === HERMES_HARNESS_ID;
+export const isHermesRevision = (
+  revision: Pick<AgentRevision, "harness" | "configuration">,
+): boolean => isOaeRuntimeRevision(revision, HERMES_HARNESS_ID);
 
 const short = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 12);
 const names = (agentId: string) => {
@@ -614,12 +616,20 @@ export function withHermesRuntime<T extends ComputeDriver>(driver: T): T {
         : (driver.getRuntimeImages?.(revision) ?? Promise.resolve([])),
     getGatewayEndpoint: (revision: AgentRevision) =>
       isHermesRevision(revision) ? undefined : driver.getGatewayEndpoint?.(revision),
-    validateHarnessAuth: (harness: { id: string }, ...rest: unknown[]) =>
-      harness.id === HERMES_HARNESS_ID
+    validateHarnessAuth: (
+      harness: { id: string },
+      auth: unknown,
+      configuration: unknown,
+      ...rest: unknown[]
+    ) =>
+      harness.id === HERMES_HARNESS_ID ||
+      selectedAgentRuntime(configuration as OpenClawConfigurationDocument) === HERMES_HARNESS_ID
         ? undefined
         : (driver.validateHarnessAuth as (...args: unknown[]) => unknown)?.call(
             driver,
             harness,
+            auth,
+            configuration,
             ...rest,
           ),
   };

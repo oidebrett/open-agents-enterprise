@@ -886,6 +886,11 @@ function resolveModelPolicy(
       }
       return "openclaw";
     }
+    // OAE: Hermes and Claude Gateway are Embedded OpenClaw to OCE, like claude-cli; their OAE
+    // Compute wrappers serve them by agentRuntime (apps/controller/.../kubernetes/oae-runtime.ts).
+    if (selected === "hermes" || selected === "claude-gateway") {
+      return "openclaw";
+    }
     return selected ?? "openclaw";
   };
 

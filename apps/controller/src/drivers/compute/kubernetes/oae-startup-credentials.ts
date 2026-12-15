@@ -2,7 +2,7 @@
 // app password) from the values the Worker resolves for an embedded Gateway at startup
 // (`gatewayStartupCredentials`, upstream #8194), the same delivery embedded OpenClaw uses. Upstream
 // retired Namespace Secrets (#8236), so these drivers no longer read a Kubernetes Secret by reference.
-// The harness ids are embedded Gateways through packages/contracts/src/oae-harness.ts.
+// These Agents are Embedded OpenClaw revisions to OCE (oae-runtime.ts), so the Worker resolves them.
 import type { ComputeRevisionContext } from "@openclaw-enterprise/contracts";
 
 const RESOLVE_TIMEOUT_MS = 60_000;

@@ -2,7 +2,6 @@ import { immutableCopy } from "@openclaw-enterprise/utils";
 import { Check } from "typebox/value";
 import { HarnessAuthBindingSchema } from "./api/common.ts";
 import { SOURCE_PROVIDER_PRESET_CONFIG_KEY } from "./model-providers.ts";
-import { isOaeEmbeddedGatewayHarness } from "./oae-harness.ts";
 import type {
   CredentialSource,
   HarnessAuthBinding,
@@ -21,8 +20,8 @@ export function embeddedModelSourceAuth(
       { readonly method: "credential_source"; readonly tokenServiceInstanceId: string }
     >
   | undefined {
-  return (harness?.id === "openclaw" || isOaeEmbeddedGatewayHarness(harness?.id)) &&
-    harness?.mode === "embedded" &&
+  return harness?.id === "openclaw" &&
+    harness.mode === "embedded" &&
     auth?.method === "credential_source" &&
     auth.tokenServiceInstanceId !== undefined &&
     auth.startup === undefined

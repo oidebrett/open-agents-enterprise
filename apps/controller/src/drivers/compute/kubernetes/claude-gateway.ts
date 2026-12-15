@@ -28,6 +28,7 @@ import type {
 } from "@openclaw-enterprise/contracts";
 import type { KubernetesObjectApi, V1Deployment } from "@kubernetes/client-node";
 import { resolveOaeStartupCredentials } from "./oae-startup-credentials.ts";
+import { isOaeRuntimeRevision, selectedAgentRuntime } from "./oae-runtime.ts";
 import { numericErrorStatus } from "@openclaw-enterprise/utils";
 
 /** Harness id selected by `agentRuntime.id: "claude-gateway"`. */
@@ -95,8 +96,9 @@ type DriverInternals = {
 
 export class ClaudeGatewayConfigurationError extends Error {}
 
-export const isClaudeGatewayRevision = (revision: Pick<AgentRevision, "harness">): boolean =>
-  revision.harness?.id === CLAUDE_GATEWAY_HARNESS_ID;
+export const isClaudeGatewayRevision = (
+  revision: Pick<AgentRevision, "harness" | "configuration">,
+): boolean => isOaeRuntimeRevision(revision, CLAUDE_GATEWAY_HARNESS_ID);
 
 const short = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 12);
 export const claudeGatewayNames = (agentId: string) => {
@@ -668,12 +670,21 @@ export function withClaudeGatewayRuntime<T extends ComputeDriver>(driver: T): T 
         : (driver.getRuntimeImages?.(revision) ?? Promise.resolve([])),
     getGatewayEndpoint: (revision: AgentRevision) =>
       mine(revision) ? undefined : driver.getGatewayEndpoint?.(revision),
-    validateHarnessAuth: (harness: { id: string }, ...rest: unknown[]) =>
-      harness.id === CLAUDE_GATEWAY_HARNESS_ID
+    validateHarnessAuth: (
+      harness: { id: string },
+      auth: unknown,
+      configuration: unknown,
+      ...rest: unknown[]
+    ) =>
+      harness.id === CLAUDE_GATEWAY_HARNESS_ID ||
+      selectedAgentRuntime(configuration as OpenClawConfigurationDocument) ===
+        CLAUDE_GATEWAY_HARNESS_ID
         ? undefined
         : (driver.validateHarnessAuth as (...args: unknown[]) => unknown)?.call(
             driver,
             harness,
+            auth,
+            configuration,
             ...rest,
           ),
   };

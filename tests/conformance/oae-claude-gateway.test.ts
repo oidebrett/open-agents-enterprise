@@ -9,7 +9,7 @@ import {
   claudeGatewayModels,
   claudeGatewayNames,
 } from "../../apps/controller/src/drivers/compute/kubernetes/claude-gateway.ts";
-import { resolveApprovedHarness } from "../../apps/controller/src/composition/production-harness.ts";
+import { resolveConfiguredHarnessId } from "../../packages/occ/src/configured-harness.ts";
 
 const configuration = (model: string, models?: Record<string, unknown>) =>
   ({ agents: { defaults: { model, ...(models ? { models } : {}) } } }) as never;
@@ -61,7 +61,15 @@ test("the config keeps secrets as environment references and sends Anthropic tra
   assert.doesNotMatch(yaml, /sk-ant/);
 });
 
-test("the claude-gateway Harness is approved Embedded only", () => {
-  assert.equal(resolveApprovedHarness("claude-gateway", "embedded")?.id, "claude-gateway");
-  assert.equal(resolveApprovedHarness("claude-gateway", "dedicated"), undefined);
+test("a claude-gateway model policy is Embedded OpenClaw to OCE (like claude-cli)", () => {
+  const values = {
+    agents: {
+      defaults: {
+        model: "anthropic/claude-haiku-4-5",
+        models: { "anthropic/claude-haiku-4-5": { agentRuntime: { id: "claude-gateway" } } },
+      },
+    },
+    models: { providers: { anthropic: { baseUrl: "https://api.anthropic.com" } } },
+  } as never;
+  assert.equal(resolveConfiguredHarnessId(values), "openclaw");
 });

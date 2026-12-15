@@ -1,14 +1,11 @@
-// OAE: Hermes and Claude Gateway are embedded Gateways for credential delivery, so their model key
-// and Configuration bindings arrive through the Worker's gatewayStartupCredentials (upstream #8194;
+// OAE: Hermes and Claude Gateway are Embedded OpenClaw revisions to OCE, so their model key and
+// Configuration bindings arrive through the Worker's gatewayStartupCredentials (upstream #8194;
 // Namespace Secrets were retired in #8236).
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  embeddedModelSourceAuth,
-  startupModelSourceAuth,
-} from "../../packages/contracts/src/harness-auth.ts";
-import { isOaeEmbeddedGatewayHarness } from "../../packages/contracts/src/oae-harness.ts";
+import { isClaudeGatewayRevision } from "../../apps/controller/src/drivers/compute/kubernetes/claude-gateway.ts";
+import { isHermesRevision } from "../../apps/controller/src/drivers/compute/kubernetes/hermes.ts";
 import { resolveOaeStartupCredentials } from "../../apps/controller/src/drivers/compute/kubernetes/oae-startup-credentials.ts";
 
 const staticModel = {
@@ -18,22 +15,33 @@ const staticModel = {
   tokenServiceInstanceId: "ts-1",
 } as never;
 
-test("OAE embedded Gateway harnesses take the embedded model Source path", () => {
-  for (const id of ["hermes", "claude-gateway"]) {
-    assert.equal(isOaeEmbeddedGatewayHarness(id), true);
-    assert.equal(embeddedModelSourceAuth({ id, mode: "embedded" }, staticModel), staticModel);
-    assert.equal(startupModelSourceAuth({ id, mode: "embedded" }, staticModel), staticModel);
-    // Only embedded: a dedicated harness of that id is not an embedded Gateway.
-    assert.equal(embeddedModelSourceAuth({ id, mode: "dedicated" }, staticModel), undefined);
+const revision = (runtime: string, harness = { id: "openclaw", mode: "embedded" }) =>
+  ({
+    harness,
+    configuration: {
+      agents: {
+        defaults: {
+          model: "anthropic/claude-haiku-4-5",
+          models: { "anthropic/claude-haiku-4-5": { agentRuntime: { id: runtime } } },
+        },
+      },
+    },
+  }) as never;
+
+test("OAE workloads are Embedded OpenClaw revisions selected by agentRuntime", () => {
+  assert.equal(isHermesRevision(revision("hermes")), true);
+  assert.equal(isClaudeGatewayRevision(revision("claude-gateway")), true);
+  // Each wrapper claims only its own runtime; OpenClaw and Claude Code reach upstream's driver.
+  for (const other of ["openclaw", "claude-cli"]) {
+    assert.equal(isHermesRevision(revision(other)), false);
+    assert.equal(isClaudeGatewayRevision(revision(other)), false);
   }
-  // Upstream behaviour is unchanged.
-  assert.equal(
-    embeddedModelSourceAuth({ id: "openclaw", mode: "embedded" }, staticModel),
-    staticModel,
-  );
-  assert.equal(embeddedModelSourceAuth({ id: "codex", mode: "embedded" }, staticModel), undefined);
-  assert.equal(isOaeEmbeddedGatewayHarness("openclaw"), false);
-  assert.equal(isOaeEmbeddedGatewayHarness(undefined), false);
+  assert.equal(isHermesRevision(revision("claude-gateway")), false);
+  assert.equal(isClaudeGatewayRevision(revision("hermes")), false);
+  // Only Embedded: a Dedicated revision is never an OAE workload.
+  assert.equal(isHermesRevision(revision("hermes", { id: "openclaw", mode: "dedicated" })), false);
+  // A revision admitted with the earlier OAE harness id is still recognised.
+  assert.equal(isHermesRevision(revision("hermes", { id: "hermes", mode: "embedded" })), true);
 });
 
 const fail = (message: string) => new Error(message);
