@@ -66,8 +66,10 @@ Upstream publishes controller and runtime images only for some commits
 (`ghcr.io/openclaw/openclaw-enterprise-{controller,runtime}:sha-<commit>`); those
 are its de facto releases. Until OAE builds its own images (strike 4) the chart,
 profile renderer and `occ` CLI must come from the same commit as the images, so
-`oae` can only sit on such a commit. Base today: `e4d5307a3d` (images 2026-12-10; synced 2026-12-15,
-verified on the Oracle testbed). From this base, model keys and channel credentials are Credential
+`oae` can only sit on such a commit. Base today: `0fb6b37319` (images 2026-12-21; synced 2026-12-27,
+verified on the Oracle testbed: OpenClaw, Claude Code, Codex and Hermes redeployed and chatting, Teams
+401 on all four, console and SSO sign-in, `/apps`, Claude Gateway VPN). From this base, Teams uses
+upstream's Teams Channel Driver and the runtime's bundled plugin (`docs/oae/teams.md`). Since `e4d5307a3d`, model keys and channel credentials are Credential
 Sources (Namespace Secrets are retired), every Embedded deploy needs Development mode, and Hermes and
 Claude Gateway are Embedded OpenClaw revisions selected by `agentRuntime`, like Claude Code.
 
