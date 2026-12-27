@@ -18,8 +18,10 @@ OAE keeps only what upstream does not do:
 - **Teams on Embedded Agents.** `console/channels/oae-teams.mts` wraps upstream's editor with
   `embedded: true` and the messaging-endpoint hint. The backend's `EMBEDDED_DIRECT_CHANNELS` rule
   is unchanged.
-- **The plugin in the runtime image.** `@openclaw/msteams@2026.12.14` for OpenClaw 2026.12.14
-  (`deploy/oae/runtime-claude`).
+
+Upstream's runtime image now builds and ships `@openclaw/msteams` (2026.12.14 here) from its own
+OpenClaw pin, so OAE no longer installs the plugin from npm (`deploy/oae/runtime-claude` only checks
+that it loads).
 
 The Agent's `channels.msteams` shape (appId, tenantId, `appPassword` from `MSTEAMS_APP_PASSWORD`) is
 the same in both editors, so existing Teams Agents keep their settings. Upstream's editor requires
@@ -30,7 +32,7 @@ rotated or expired bot secret refuses the deploy instead of failing silently at 
 
 |                 | Stock OCE                                                             | OAE                                                                                                              |
 | --------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Teams plugin    | Configuration shape accepted; the runtime image ships only Slack      | `@openclaw/msteams@2026.10.8` bundled beside Slack (`deploy/oae/runtime-claude`, npm integrity checked)          |
+| Teams plugin    | Shipped in the runtime image since 0fb6b37319                         | Nothing extra (OAE bundled `@openclaw/msteams` from npm until then)                                              |
 | Embedded Agents | Every channel refused ("channels require a dedicated Agent workload") | `msteams` allowed (`EMBEDDED_DIRECT_CHANNELS`): no channel proxy, no proxy NetworkPolicy; Slack keeps OCE's rule |
 | Ingress         | "Teams requires operator-provided ingress"                            | `oae-edge sync` routes exactly `https://<agent host>/api/messages` to the gateway, without the edge's sign-in    |
 

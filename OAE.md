@@ -103,10 +103,11 @@ what upstream owns; pin the rest ourselves, the way upstream pins its own inputs
 
 These live in **upstream files**, so their value is upstream's decision:
 
-| Pin                    | File                                                 |
-| ---------------------- | ---------------------------------------------------- |
-| OpenClaw source commit | `deploy/runtime/openclaw-source.json`                |
-| Node base images       | `deploy/runtime/Dockerfile` (`NODE_*_IMAGE` digests) |
+| Pin                    | File                                                                        |
+| ---------------------- | --------------------------------------------------------------------------- |
+| OpenClaw source commit | `deploy/runtime/openclaw-source.json`                                       |
+| Node base images       | `deploy/runtime/Dockerfile` (`NODE_*_IMAGE` digests)                        |
+| MS Teams plugin        | `deploy/runtime/Dockerfile` (`OPENCLAW_PLUGINS`, built from OpenClaw's pin) |
 
 Upstream advances OpenClaw with `build(runtime): bump openclaw to <sha>` commits
 and records it in `openclaw-source.json` (commit + archive SHA-256 + timestamp).
@@ -124,15 +125,15 @@ and records it in `openclaw-source.json` (commit + archive SHA-256 + timestamp).
 Upstream has no equivalent (no Hermes, no Claude Code pin), so there is no value
 to copy — we align the _mechanism_, not the number:
 
-| Pin                   | File                                                                             |
-| --------------------- | -------------------------------------------------------------------------------- |
-| Hermes image          | `apps/controller/.../kubernetes/hermes.ts` (`HERMES_IMAGE`)                      |
-| Claude Code version   | `deploy/oae/runtime-claude/Dockerfile` (`CLAUDE_CODE_VERSION`)                   |
-| MS Teams plugin       | `deploy/oae/runtime-claude/Dockerfile` (`MSTEAMS_VERSION` + `MSTEAMS_INTEGRITY`) |
-| Hermes Teams SDK base | `deploy/oae/runtime-hermes/Dockerfile` (`HERMES_IMAGE` ARG)                      |
+| Pin                   | File                                                                |
+| --------------------- | ------------------------------------------------------------------- |
+| Hermes image          | `apps/controller/.../kubernetes/hermes.ts` (`HERMES_IMAGE`)         |
+| Claude Code version   | `deploy/oae/runtime-claude/Dockerfile` (`CLAUDE_CODE_VERSION`)      |
+| OCE runtime base      | `deploy/oae/runtime-claude/Dockerfile` (`OCE_RUNTIME_IMAGE` digest) |
+| Hermes Teams SDK base | `deploy/oae/runtime-hermes/Dockerfile` (`HERMES_IMAGE` ARG)         |
 
 - **Immutable pins only** — by `@sha256:` digest (Hermes) or exact version **plus
-  integrity hash** (Claude Code, msteams), exactly as upstream pins node by digest
+  integrity hash** (Claude Code), exactly as upstream pins node by digest
   and OpenClaw by commit+archive-sha. Never floating tags (`:latest`, `@2`).
 - **One declared source of truth per pin**, with a provenance comment (where it
   came from, when) — upstream's model is the single `openclaw-source.json`.
@@ -143,15 +144,17 @@ to copy — we align the _mechanism_, not the number:
   "latest available" is the anti-pattern, because it can race ahead of the base it
   was tested against.
 
-### The one coupling
+### The Teams plugin (no longer a coupling)
 
-`@openclaw/msteams` is **OpenClaw's own plugin**, hosted by the OpenClaw commit
-Class A pins. So a Class A bump (new OpenClaw) can, in principle, break the
-Class-B-pinned plugin if the plugin API changed. Normally the plugin tracks
-OpenClaw releases and nothing breaks; when it does, bump the Class B Teams pin to
-a matching plugin version (allowed — it is not an upstream-owned file). This is
-why **every sync must re-verify the Teams layer** against the new OpenClaw base
-(see the `oae-upstream-sync` skill's verify step).
+Until upstream e4d5307a3d, OAE installed `@openclaw/msteams` from npm with its own Class B pin and
+had to match it to each new OpenClaw by hand. Since 0fb6b37319 (#7771) upstream's runtime builds
+the plugin from its pinned OpenClaw source, so it always matches and is Class A. Every sync still
+**re-verifies Teams on the testbed** (the unsigned `POST /api/messages` → `401` check in the
+`oae-upstream-sync` skill), because OAE runs it on Embedded Agents, which upstream does not.
+
+`OCE_RUNTIME_IMAGE` in `deploy/oae/runtime-claude/Dockerfile` must be upstream's published runtime
+for the commit `oae` sits on (`sha-<commit>`, by digest): `build-images.sh --base-image published`
+refuses any other.
 
 ## GitHub Actions
 
