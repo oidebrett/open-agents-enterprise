@@ -30,9 +30,6 @@ import {
 import { responseTo } from "./console-action-helpers.ts";
 import { slackAgentValues } from "./console-slack-agent.ts";
 import { createProxyModelFixture } from "./console-proxy-model-fixture.ts";
-// OAE: a console Compute with the Teams Channel Driver installed beside Slack, so a Teams-enabled
-// Agent is admissible in this fixture (docs/oae/teams.md).
-import { teamsConsoleComputeDriver } from "../helpers/oae-teams-console-compute.mjs";
 import { createRuntimeAuthFixture } from "./console-agents-runtime-auth-fixture.ts";
 import {
   CONFIGURATION_EDITS_PENDING,
@@ -688,43 +685,6 @@ test("operator-managed console binding saves and deploys without a managed crede
     "operator auth must not wait on a managed-credential endpoint",
   );
   // This proves the real UI/API admission boundary; no worker or SSH runtime is substituted.
-});
-
-// OAE: Microsoft Teams is configured on the Channels card (its app password is a Credential Source
-// binding there, delivered next to the model key), not through the Credentials tab's channel-Secret
-// gate. So unlike Slack, enabling Teams never adds a Channel credentials section here and never blocks
-// Deploy from this tab (channelCredentialBlockReason returns null; missingChannelCredentialGroups
-// only gates Slack). Restores the OAE case dropped in the Stage 1 upstream sync. docs/oae/teams.md
-test("OAE: Teams-enabled drafts are not blocked by the Credentials tab", async (t) => {
-  const fixture = await createConsoleAppFixture(t, { computeDriver: teamsConsoleComputeDriver() });
-  await fixture.bootstrap();
-  const namespace = await createNamespace(fixture, "Teams credential gate");
-  const agent = await createAgent(
-    fixture,
-    namespace.id,
-    "Teams Credential Agent",
-    nativeValues("implicit-teams", {
-      harnessId: "codex",
-      channels: {
-        msteams: {
-          appId: "00000000-0000-4000-8000-000000000000",
-          tenantId: "11111111-1111-4111-8111-111111111111",
-          appPassword: { source: "env", provider: "default", id: "MSTEAMS_APP_PASSWORD" },
-          requireMention: true,
-        },
-      },
-    }),
-    { executionMode: "dedicated" },
-  );
-  const { page } = await newPage(t, fixture);
-  await login(page, fixture, detailUrl(fixture, namespace.id, agent.id, "draft", "credentials"));
-  await page.getByRole("button", { name: "Save authentication source" }).waitFor();
-  // Teams adds no channel-credential gate: no Channel credentials section, no Slack fields, no channel save.
-  assert.equal(await page.getByRole("heading", { name: "Channel credentials" }).count(), 0);
-  await expectNoText(page, /Slack app token|Slack bot token/);
-  assert.equal(await page.getByRole("button", { name: "Save channel credentials" }).count(), 0);
-  // The model credential is bound at create, and Teams contributes no block, so Deploy is offered.
-  await waitForEnabled(page.getByRole("button", { name: "Deploy new version" }));
 });
 
 test("refreshing a Slack Source picker preserves staged choices and discovers a newly enrolled Source", async (t) => {

@@ -1,7 +1,7 @@
 # OAE runtime image: OCE's published Agent runtime plus a pinned Claude Code, for OpenClaw's
 # `claude-cli` agent runtime (model-scoped agentRuntime.id "claude-cli"; docs/oae/claude-harness.md).
 # Nothing else changes: same OpenClaw build, user, entrypoint and layout as the base.
-ARG OCE_RUNTIME_IMAGE=ghcr.io/openclaw/openclaw-enterprise-runtime@sha256:0de8b9edaae5e38b3231bc9cd47746fae5b14772711e221201e0f5bc3269f691
+ARG OCE_RUNTIME_IMAGE=ghcr.io/openclaw/openclaw-enterprise-runtime@sha256:c95ab06b4f1ef109ba60f114bfe5dbf069f918634adcb046267825a4dafea401
 FROM ${OCE_RUNTIME_IMAGE}
 
 # Pinned; released 2026-10-27. Bump deliberately, never "latest".
@@ -20,12 +20,13 @@ RUN rm -f /usr/local/bin/claude && install -m 0755 /tmp/oae-claude/claude-wrappe
     && claude --version
 # Microsoft Teams channel plugin, bundled beside OCE's Slack (OCE's image ships only Slack), so the
 # gateway discovers it as a stock extension. Pinned to the newest release whose plugin-SDK imports the image's OpenClaw exports
-# (2026.12.6 for OpenClaw 779f305 = 2026.12.6, upstream e4d5307a3d; was 2026.11.9 for OpenClaw 67f2936,
+# (2026.12.14 for OpenClaw 8ed97a8 = 2026.12.14, upstream 0fb6b37319; 2026.12.6 for OpenClaw 779f305,
+# upstream e4d5307a3d; was 2026.11.9 for OpenClaw 67f2936,
 # whose build lacked ./plugin-sdk/agent-control-runtime that npm 2026.11.10 imports) and checked
 # against npm's integrity; its development-only workspace entries are dropped before the install.
 # docs/oae/teams.md
-ARG MSTEAMS_VERSION=2026.12.6
-ARG MSTEAMS_INTEGRITY=sha512-7Pt1MrXcVNEoNFCgpL1niC3MNgLCTWB4SuaxKWqnzTxxb88lvP0ckIygHUZ5tHLA+bT5h3UwqM3BN0D5IWDhiw==
+ARG MSTEAMS_VERSION=2026.12.14
+ARG MSTEAMS_INTEGRITY=sha512-aGIm7R3cXzcvYKz+wWq/dzghA21mcnHwH4r2ZKUhQKA58mqbA8vZhTcPrHljbSC+BOoiQRLQ2pax9dVTqHZl1g==
 RUN set -e; mkdir -p /tmp/msteams && cd /tmp/msteams \
     && npm pack "@openclaw/msteams@${MSTEAMS_VERSION}" --silent >/dev/null \
     && test "sha512-$(openssl dgst -sha512 -binary "openclaw-msteams-${MSTEAMS_VERSION}.tgz" | base64 -w0)" = "${MSTEAMS_INTEGRITY}" \

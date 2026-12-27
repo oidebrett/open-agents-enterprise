@@ -7,6 +7,25 @@ with Claude Haiku. The Teams _client_ itself needs a Microsoft 365 licence with 
 sideloaded Teams app package (not yet tested — see
 [Azure: Web Chat vs the Teams client](#azure-web-chat-vs-the-teams-client)).
 
+## Since upstream 0fb6b37319 (sync 2026-12-27)
+
+Upstream now ships Microsoft Teams for **Dedicated** Agents (#7771, #8927): a full `TeamsChannelDriver`
+(bundled selection `teams-channel`, with credential checks against Microsoft, Graph directory lookup
+and Bot Framework egress) and a console Teams editor (`console/channels/teams.mts`). They replaced
+OAE's own driver (selection `msteams-channel`, egress only) and editor (`channels/msteams.mts`).
+OAE keeps only what upstream does not do:
+
+- **Teams on Embedded Agents.** `console/channels/oae-teams.mts` wraps upstream's editor with
+  `embedded: true` and the messaging-endpoint hint. The backend's `EMBEDDED_DIRECT_CHANNELS` rule
+  is unchanged.
+- **The plugin in the runtime image.** `@openclaw/msteams@2026.12.14` for OpenClaw 2026.12.14
+  (`deploy/oae/runtime-claude`).
+
+The Agent's `channels.msteams` shape (appId, tenantId, `appPassword` from `MSTEAMS_APP_PASSWORD`) is
+the same in both editors, so existing Teams Agents keep their settings. Upstream's editor requires
+literal app and tenant GUIDs. Deployment now **checks the app password with Microsoft**, so a
+rotated or expired bot secret refuses the deploy instead of failing silently at delivery.
+
 ## What OAE adds to OCE
 
 |                 | Stock OCE                                                             | OAE                                                                                                              |
@@ -69,7 +88,7 @@ Dedicated Agents). Scroll the drawer past App ID / Tenant ID to reach **Teams ap
 > `oae` but only reach deploys after a multi-arch controller rebuild + re-pin in manidae:
 >
 > - A **duplicate "Enable Microsoft Teams" checkbox** in the drawer (the shared drawer already
->   renders one; the Teams card rendered a second). Fixed in `msteams.mts`.
+>   renders one; the Teams card rendered a second). Fixed in `msteams.mts` (since replaced by upstream's editor).
 > - The drawer **save gate refused channels on Embedded Agents** ("Channels require Dedicated
 >   execution."), missing the `provider.embedded !== true` exemption the backend already applies
 >   (`EMBEDDED_DIRECT_CHANNELS = ["msteams"]`). Fixed in `shared-ui.mts`.
@@ -207,8 +226,9 @@ console-fixes note under [step 2](#2-enable-teams-on-the-agent--console).
 ## Dedicated Agents
 
 Since the big upstream sync, Dedicated channel egress goes through **RFC-0044 per-Agent Envoy
-channel egress**, not the old bundled `slack-proxy.mjs` (deleted upstream). OAE's
-`TeamsChannelDriver` (`apps/controller/src/drivers/channel/teams.ts`, provider `msteams`) declares
+channel egress**, not the old bundled `slack-proxy.mjs` (deleted upstream). Upstream's
+`TeamsChannelDriver` (`apps/controller/src/drivers/channel/teams.ts`, provider `msteams`; it replaced
+OAE's own in the 0fb6b37319 sync) declares
 the Microsoft Bot Framework / Entra / Graph destinations through the driver's `enableRouting()`
 contract; Compute programs a dedicated Envoy CONNECT listener for the Agent and sets `HTTPS_PROXY`
 on the gateway to it. The install must have channel egress available (manidae `dev` enables the

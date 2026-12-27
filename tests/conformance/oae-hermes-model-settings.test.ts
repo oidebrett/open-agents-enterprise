@@ -44,7 +44,8 @@ test("Hermes runs any other OpenAI-compatible endpoint as its custom provider", 
 test("Hermes refuses endpoints the OpenAI provider would refuse", () => {
   for (const baseUrl of [
     "http://models.example.com/api/v1",
-    "https://models.example.com/api",
+    // Upstream accepts any base path since #8787, but not one a second normalization would change.
+    "https://models.example.com/api//",
     "https://u:p@example.com/v1",
   ]) {
     assert.throws(
