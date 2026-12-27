@@ -18,6 +18,20 @@ OAE keeps only what upstream does not do:
 - **Teams on Embedded Agents.** `console/channels/oae-teams.mts` wraps upstream's editor with
   `embedded: true` and the messaging-endpoint hint. The backend's `EMBEDDED_DIRECT_CHANNELS` rule
   is unchanged.
+- **Embedded Agents may bind the Teams app password.** Deployment's channel Source check
+  (`packages/occ/src/deployment-channels.ts`) assumed a Dedicated workload; since upstream's driver
+  validates the binding, it also reached Embedded Teams Agents ("Channel Source bindings require a
+  dedicated Agent workload"). `packages/occ/src/oae-embedded-channels.ts` admits an Embedded Agent
+  whose enabled channels are all direct-egress channels. Slack keeps upstream's rule.
+- **The OAE edge routes the callback.** Upstream's driver declares a public callback
+  (`/api/messages`) that Compute serves only through a public Gateway domain with purpose
+  `channels`, and only for Dedicated Agents. OAE installations have no such domain: `oae-edge sync`
+  routes the callback instead. So without that domain (`OAE_EDGE_CALLBACK_CHANNELS`), and always for
+  Embedded Agents, Compute leaves the Teams callback to the edge. Moving onto upstream's callback
+  route is a follow-up.
+- **`authType: "secret"` is required.** Upstream's driver reads `channels.msteams.authType`;
+  OAE's old editor never wrote it. A Teams Agent saved before this sync keeps running, but its next
+  deploy is refused until its Teams card is saved again (or the setting is added).
 
 Upstream's runtime image now builds and ships `@openclaw/msteams` (2026.12.14 here) from its own
 OpenClaw pin, so OAE no longer installs the plugin from npm (`deploy/oae/runtime-claude` only checks

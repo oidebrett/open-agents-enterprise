@@ -8,7 +8,12 @@ import test from "node:test";
 import {
   requireChannelTopology,
   EMBEDDED_DIRECT_CHANNELS,
+  OAE_EDGE_CALLBACK_CHANNELS,
 } from "../../apps/controller/src/drivers/compute/kubernetes/configuration-rules.ts";
+import {
+  OAE_EMBEDDED_DIRECT_CHANNELS,
+  oaeEmbeddedChannelSources,
+} from "../../packages/occ/src/oae-embedded-channels.ts";
 
 // OAE: msteams is a direct-egress channel. An Embedded Agent serves it over the gateway's own
 // egress, so the Kubernetes Compute driver's enabledChannels() reports no managed channel routing
@@ -44,4 +49,23 @@ test("requireChannelTopology exempts Embedded Agents whose channels are all EMBE
       ),
     /dedicated Agent workload/,
   );
+});
+
+// OAE: deployment's channel Source binding check admits an Embedded Agent only when every enabled
+// channel is a direct-egress channel; Slack still needs a Dedicated workload. docs/oae/teams.md
+test("Embedded Agents may bind channel Sources only for direct-egress channels", () => {
+  const teams = { appId: "a", tenantId: "t" };
+  const values = (channels: Record<string, unknown>) => ({ channels }) as never;
+  assert.deepEqual(OAE_EMBEDDED_DIRECT_CHANNELS, EMBEDDED_DIRECT_CHANNELS);
+  assert.deepEqual(OAE_EDGE_CALLBACK_CHANNELS, ["msteams"]);
+  assert.equal(oaeEmbeddedChannelSources("embedded", values({ msteams: teams })), true);
+  assert.equal(oaeEmbeddedChannelSources("dedicated", values({ msteams: teams })), false);
+  assert.equal(oaeEmbeddedChannelSources("embedded", values({ slack: {} })), false);
+  assert.equal(oaeEmbeddedChannelSources("embedded", values({ msteams: teams, slack: {} })), false);
+  // A disabled Slack section does not count; no enabled channel admits nothing.
+  assert.equal(
+    oaeEmbeddedChannelSources("embedded", values({ msteams: teams, slack: { enabled: false } })),
+    true,
+  );
+  assert.equal(oaeEmbeddedChannelSources("embedded", values({})), false);
 });

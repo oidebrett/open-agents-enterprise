@@ -6552,15 +6552,15 @@ test("native channel settings require readable Credential Source bindings", asyn
       null,
     ),
   );
-  assert.throws(
-    () =>
-      withoutCallback.validateHarnessAuth(
-        revision.harness,
-        revision.harnessAuth,
-        teamsConfiguration,
-        secretBindings,
-      ),
-    /requires a public Gateway domain with purpose channels/,
+  // OAE: without a public channels domain the OAE edge routes the Teams callback
+  // (OAE_EDGE_CALLBACK_CHANNELS, docs/oae/teams.md), so deploy admission admits it.
+  assert.doesNotThrow(() =>
+    withoutCallback.validateHarnessAuth(
+      revision.harness,
+      revision.harnessAuth,
+      teamsConfiguration,
+      secretBindings,
+    ),
   );
 
   const oneTeamsBot = "must not be set: OCE serves one Teams bot, configured on channels.msteams";

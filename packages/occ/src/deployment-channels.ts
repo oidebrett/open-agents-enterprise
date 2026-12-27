@@ -35,6 +35,8 @@ import {
 import type { DeployAgentInput } from "./deployment-authorization.ts";
 import { unchangedDriver, type DriverRegistry } from "./driver-registry.ts";
 import { exactNamespace, lockNamespace } from "./resource-scope.ts";
+// OAE: Teams on Embedded Agents.
+import { oaeEmbeddedChannelSources } from "./oae-embedded-channels.ts";
 
 type DeploymentConfigurationMetadata = Readonly<
   Pick<Configuration, "id" | "namespaceId" | "kind" | "generation" | "createdAt" | "secretBindings">
@@ -106,7 +108,11 @@ export function createDeploymentChannelChecks(dependencies: DeploymentChannelDep
     if (agent === undefined) {
       throw new ScopeViolationError("The Agent does not belong to the exact Namespace.");
     }
-    if (agent.executionMode !== "dedicated") {
+    if (
+      agent.executionMode !== "dedicated" &&
+      // OAE: Teams on Embedded Agents (docs/oae/teams.md).
+      !oaeEmbeddedChannelSources(agent.executionMode, deployment.prepared.configuration.values)
+    ) {
       throw new ResourceStateConflictError(
         "Channel Source bindings require a dedicated Agent workload.",
       );

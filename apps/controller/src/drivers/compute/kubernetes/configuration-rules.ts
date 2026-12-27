@@ -224,6 +224,16 @@ export function requireCodexPlugin(
  */
 export const EMBEDDED_DIRECT_CHANNELS: readonly string[] = ["msteams"];
 
+/**
+ * OAE: channels whose public callback the OAE edge routes (`oae-edge sync` publishes each Teams
+ * Agent's `https://<agent host>/api/messages`). Upstream's Teams Channel Driver (#7771) declares a
+ * public callback that Compute serves only through a public Gateway domain with purpose
+ * `channels`. An OAE Installation without that domain keeps the edge's route, for Embedded and
+ * Dedicated Agents alike, as before upstream added the callback; with the domain, upstream's
+ * routing applies. docs/oae/teams.md
+ */
+export const OAE_EDGE_CALLBACK_CHANNELS: readonly string[] = ["msteams"];
+
 export function requireChannelTopology(
   providers: readonly string[],
   topology: { readonly embedded: boolean; readonly channelRuntime: boolean },

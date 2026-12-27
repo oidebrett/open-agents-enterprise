@@ -286,6 +286,7 @@ import {
 import { validateCodexApprovalPolicySetting } from "../../../gateway/codex-approval-policy.ts";
 import {
   EMBEDDED_DIRECT_CHANNELS,
+  OAE_EDGE_CALLBACK_CHANNELS,
   enabledChannelProviders,
   OPENCLAW_GATEWAY_PASSWORD,
   requireChannelTopology,
@@ -15377,7 +15378,11 @@ export class KubernetesComputeDriver implements ComputeDriver {
   }
 
   private requireChannelCallbacks(configuration: OpenClawConfigurationDocument) {
-    const result = resolveChannelCallbacks(configuration, this.channelDrivers);
+    // OAE: without a public channels domain the OAE edge routes Teams callbacks; the callback's
+    // setting checks still run (OAE_EDGE_CALLBACK_CHANNELS, docs/oae/teams.md).
+    const result = resolveChannelCallbacks(configuration, this.channelDrivers).filter(
+      ({ provider }) => this.channelHostname() || !OAE_EDGE_CALLBACK_CHANNELS.includes(provider),
+    );
     if (result.length && !this.channelHostname()) {
       throw callerSettingError(
         "channels",
@@ -15388,7 +15393,11 @@ export class KubernetesComputeDriver implements ComputeDriver {
   }
 
   private revisionCallbacks(revision: Readonly<AgentRevision>) {
-    const result = this.requireChannelCallbacks(revision.configuration);
+    // OAE: an Embedded Agent's direct channels (Teams) take their callback through the OAE edge.
+    const result = this.requireChannelCallbacks(revision.configuration).filter(
+      ({ provider }) =>
+        revision.harness.mode !== "embedded" || !EMBEDDED_DIRECT_CHANNELS.includes(provider),
+    );
     if (
       result.length &&
       (!revision.gatewayManagedMode ||
