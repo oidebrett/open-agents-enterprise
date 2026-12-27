@@ -63,6 +63,11 @@ apply_version() {  # apply_version MODE REF CONTROLLER RUNTIME EDGE   (MODE: app
     exec env OAE_UPGRADE_REEXEC=1 OAE_UPGRADE_FROM="$from" /usr/local/bin/oae-upgrade apply \
       --ref "$ref" --controller "$controller" --runtime "$runtime" --edge "$edge"
   fi
+  # The checkout's dependencies, as the install installs them: since upstream 0fb6b37319 the profile
+  # renderer loads controller code (channel-egress-policy.ts) to check channels.excludedCidrs, and
+  # the node_modules a previous checkout left behind lack its new modules ("Install dependencies with
+  # pnpm install to validate channels.excludedCidrs").
+  (cd $SRC && CI=true pnpm install --frozen-lockfile >/dev/null)
   (cd $SRC && go build -trimpath -o bin/occ ./cmd/occ)
   log "checkout $(git -C $SRC rev-parse --short HEAD)"
 
